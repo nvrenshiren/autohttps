@@ -155,6 +155,10 @@ pub enum ValidationMethod {
     #[serde(rename = "http_01")]
     #[ts(rename = "http_01")]
     Http01,
+    #[sea_orm(string_value = "http_01_manual")]
+    #[serde(rename = "http_01_manual")]
+    #[ts(rename = "http_01_manual")]
+    Http01Manual,
     #[sea_orm(string_value = "dns_01")]
     #[serde(rename = "dns_01")]
     #[ts(rename = "dns_01")]

@@ -63,6 +63,7 @@ pub async fn create(
         group_name: body.group_name,
         remark: body.remark,
         validation_method: body.validation_method,
+        webroot_path: body.webroot_path,
     };
     let data = domains::create(&st.ctx, input).await?;
     Ok((StatusCode::CREATED, Json(dto::domain_detail(data))))
@@ -77,6 +78,7 @@ pub async fn update(
         group_name: body.group_name,
         remark: body.remark,
         validation_method: body.validation_method,
+        webroot_path: body.webroot_path,
         hostname_attempted: body.hostname.is_some(),
     };
     let data = domains::update(&st.ctx, &id, input).await?;

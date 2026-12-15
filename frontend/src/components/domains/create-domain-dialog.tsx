@@ -19,13 +19,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ValidationFields } from "./validation-fields";
 import { toast } from "@/components/ui/sonner";
 
 const schema = z
@@ -36,10 +30,11 @@ const schema = z
       .regex(/^(\*\.)?([a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]+$/, "hostname 格式非法(如 example.com / *.example.com)"),
     groupName: z.string().optional(),
     remark: z.string().optional(),
-    validationMethod: z.enum(["http_01", "dns_01"]).optional(),
+    webrootPath: z.string().optional(),
+    validationMethod: z.enum(["http_01", "http_01_manual", "dns_01"]).optional(),
   })
-  .refine((d) => !(d.hostname.startsWith("*.") && d.validationMethod === "http_01"), {
-    message: "通配符域名的验证方式必须为 dns_01",
+  .refine((d) => !(d.hostname.startsWith("*.") && d.validationMethod?.startsWith("http_01")), {
+    message: "通配符域名只能使用 DNS-01 域名验证",
     path: ["validationMethod"],
   });
 
@@ -59,6 +54,9 @@ export function CreateDomainDialog({
   });
   const {
     register,
+    watch,
+    setValue,
+    clearErrors,
     control,
     handleSubmit,
     reset,
@@ -66,13 +64,21 @@ export function CreateDomainDialog({
     formState: { errors },
   } = form;
 
+  const hostname = watch("hostname");
+  const webrootPath = watch("webrootPath");
+
   const onSubmit = handleSubmit((values) => {
+    if (values.validationMethod === "http_01" && !values.webrootPath?.trim()) {
+      setError("webrootPath", { message: "请填写网站根目录" });
+      return;
+    }
     create.mutate(
       {
         hostname: values.hostname.trim(),
         groupName: values.groupName?.trim() || undefined,
         remark: values.remark?.trim() || undefined,
         validationMethod: values.validationMethod,
+        webrootPath: values.validationMethod === "http_01" ? values.webrootPath?.trim() : undefined,
       },
       {
         onSuccess: () => {
@@ -85,7 +91,8 @@ export function CreateDomainDialog({
             if (e.code === "domain_already_exists") setError("hostname", { message: e.message });
             else if (e.code === "wildcard_requires_dns01")
               setError("validationMethod", { message: e.message });
-            else if (e.code === "validation_failed") setError("hostname", { message: e.message });
+            else if (e.code === "validation_failed")
+              setError(values.validationMethod === "http_01" ? "webrootPath" : "hostname", { message: e.message });
             else toast.error(e.message);
           } else {
             toast.error("新增失败");
@@ -126,32 +133,26 @@ export function CreateDomainDialog({
             <Input id="groupName" placeholder="如 prod / internal" {...register("groupName")} />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="validation-method">验证方式(可选)</Label>
-            <Controller
-              control={control}
-              name="validationMethod"
-              render={({ field }) => (
-                <Select value={field.value} onValueChange={field.onChange}>
-                  <SelectTrigger
-                    id="validation-method"
-                    aria-describedby={errors.validationMethod ? "validation-error" : "validation-help"}
-                    className="w-full"
-                  >
-                    <SelectValue placeholder="未设置" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="http_01">HTTP-01(webroot)</SelectItem>
-                    <SelectItem value="dns_01">DNS-01(手动)</SelectItem>
-                  </SelectContent>
-                </Select>
-              )}
-            />
-            {errors.validationMethod && (
-              <p id="validation-error" className="text-xs text-danger">{errors.validationMethod.message}</p>
+          <Controller
+            control={control}
+            name="validationMethod"
+            render={({ field }) => (
+              <ValidationFields
+                method={field.value}
+                onMethodChange={(value) => {
+                  clearErrors(["webrootPath", "validationMethod"]);
+                  field.onChange(value);
+                }}
+                wildcard={hostname.startsWith("*.")}
+                path={webrootPath ?? ""}
+                onPathChange={(value) => {
+                  clearErrors("webrootPath");
+                  setValue("webrootPath", value);
+                }}
+                error={errors.validationMethod?.message ?? errors.webrootPath?.message}
+              />
             )}
-            <p id="validation-help" className="text-xs text-muted-foreground">通配符域名(*.）必须使用 DNS-01。</p>
-          </div>
+          />
 
           <div className="space-y-1.5">
             <Label htmlFor="remark">备注(可选)</Label>

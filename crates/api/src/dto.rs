@@ -193,6 +193,7 @@ pub struct DomainCertificateRef {
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DomainDetail {
+    pub webroot_path: Option<String>,
     pub id: String,
     pub hostname: String,
     pub is_wildcard: bool,
@@ -224,6 +225,7 @@ pub fn domain_summary(row: domains::DomainRow) -> DomainSummary {
 pub fn domain_detail(data: domains::DomainDetailData) -> DomainDetail {
     let d = data.row.domain;
     DomainDetail {
+        webroot_path: data.webroot_path,
         id: d.id,
         hostname: d.hostname,
         is_wildcard: d.is_wildcard,

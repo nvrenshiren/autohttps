@@ -3,7 +3,7 @@
 //! `tasks.status=queued` 行即待办队列;单进程单 worker 按 `queued_at` FIFO 取出,
 //! `queued→running→succeeded/failed`(TT2–TT4),据结果驱动证书状态机(唯一真相在 core,不复述)。
 //!
-//! self_signed 与 ACME 均支持签发、续签和吊销。DNS-01 挑战进入 `awaiting_manual` 后任务让出
+//! self_signed 与 ACME 均支持签发、续签和吊销。手动挑战进入 `awaiting_manual` 后任务让出
 //! worker,由 `/acme/challenges/{id}/confirm` 继续执行。日志不包含密钥材料(AR4/L6)。
 
 use crate::domain::enums::{CertificateStatus, IssuanceMethod, TaskStatus, TaskType};
@@ -22,13 +22,13 @@ mod acme;
 mod challenges;
 mod self_signed;
 
-pub(crate) use challenges::{confirm_challenge, retry_challenge};
+pub(crate) use challenges::{cancel_manual_challenges, confirm_challenge, retry_challenge};
 
-/// 单个可执行任务的执行结果:完成(→ 成功任务)或挂起等待手动(DNS-01,任务留 `running`)。
+/// 单个可执行任务的执行结果:完成(→ 成功任务)或挂起等待手动(HTTP-01 / DNS-01,任务留 `running`)。
 pub(super) enum ExecOutcome {
     /// 执行完成,携带任务结果摘要 → `running → succeeded`(TT3)。
     Done(String),
-    /// DNS-01 挑战进入 `awaiting_manual`,任务让出 worker、保持 `running`,等 confirm 续推(不卡死)。
+    /// 手动挑战进入 `awaiting_manual`,任务让出 worker、保持 `running`,等 confirm 续推(不卡死)。
     Suspended,
 }
 
@@ -42,7 +42,7 @@ const SCAN_BATCH: u64 = 50;
 /// 启动后台执行器循环(server/desktop boot 之后调用)。返回 JoinHandle(通常无需 join,自行常驻)。
 pub fn spawn(ctx: CoreContext) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        tracing::info!("任务执行器已启动(self_signed + acme issue/renew/revoke,DNS-01 手动挂起)");
+        tracing::info!("任务执行器已启动(self_signed + acme issue/renew/revoke,手动验证可挂起)");
         loop {
             match tick(&ctx).await {
                 // 处理了一个 → 立即继续排空,不休眠
@@ -59,7 +59,7 @@ pub fn spawn(ctx: CoreContext) -> tokio::task::JoinHandle<()> {
 
 /// 处理一个可执行任务;返回是否处理了任务(`false`=当前无 `queued` 任务,应休眠)。
 ///
-/// 可执行 = 关联证书存在(`self_signed` / `acme` 的 issue/renew/revoke 均承接)。DNS-01 挂起的任务
+/// 可执行 = 关联证书存在(`self_signed` / `acme` 的 issue/renew/revoke 均承接)。手动验证挂起的任务
 /// 停在 `running`(非 `queued`),不会被本扫描重复取出,confirm 续推(见 [`confirm_challenge`])。
 pub async fn tick(ctx: &CoreContext) -> CoreResult<bool> {
     let db = &ctx.db;
@@ -71,7 +71,7 @@ pub async fn tick(ctx: &CoreContext) -> CoreResult<bool> {
         .await?;
 
     // 每次处理队首一个 queued 任务;外层循环反复 tick 排空(见 spawn)。
-    // 挂起的 DNS-01 任务转 running、不再被本查询取出,故不会阻塞队列。
+    // 挂起的手动验证任务转 running、不再被本查询取出,故不会阻塞队列。
     let Some(task) = queued.into_iter().next() else {
         return Ok(false); // 当前无 queued 任务 → 休眠
     };
@@ -112,6 +112,11 @@ async fn claim_and_run(
     )
     .await?;
 
+    let _guard = if cert.issuance_method == IssuanceMethod::Acme {
+        Some(ctx.lock_order(&task.id).await)
+    } else {
+        None
+    };
     let result = match (cert.issuance_method, task.task_type) {
         (IssuanceMethod::SelfSigned, TaskType::Issue) => {
             self_signed::run_issue_self_signed(ctx, &task, &cert)
@@ -128,7 +133,7 @@ async fn claim_and_run(
                 .await
                 .map(ExecOutcome::Done)
         }
-        // acme issue/renew 同一 order 流程(首签/续签不区分,acme DA5);可能挂起等待手动(DNS-01)。
+        // acme issue/renew 同一 order 流程(首签/续签不区分,acme DA5);可能挂起等待手动(HTTP-01 / DNS-01)。
         (IssuanceMethod::Acme, TaskType::Issue | TaskType::Renew) => {
             acme::run_acme_issue_or_renew(ctx, &task, &cert).await
         }
@@ -139,17 +144,20 @@ async fn claim_and_run(
 
     match result {
         Ok(ExecOutcome::Done(summary)) => succeed_task(ctx, &task, &summary).await?,
-        // DNS-01 挂起:任务保持 `running`(让出 worker,不置终态),等 confirm 续推。
+        // 手动验证挂起:任务保持 `running`(让出 worker,不置终态),等 confirm 续推。
         Ok(ExecOutcome::Suspended) => {
             log(
                 ctx,
                 &task.id,
                 "info",
-                "DNS-01 挑战等待手动添加 TXT,任务挂起(worker 已让出),等确认后续推",
+                "等待手动配置验证记录或文件，确认后继续",
             )
             .await?;
         }
         Err(e) => {
+            if cert.issuance_method == IssuanceMethod::Acme && task.task_type != TaskType::Revoke {
+                challenges::fail_task_challenges(ctx, &task.id, &e.message).await;
+            }
             // 驱动证书失败态(证书状态机唯一真相)
             drive_cert_failure(ctx, &cert, task.task_type, &e.message).await?;
             fail_task(ctx, &task, &e.message).await?;

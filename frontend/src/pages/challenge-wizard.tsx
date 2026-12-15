@@ -1,9 +1,10 @@
 /**
  * 验证方式向导页(acme/challenge-wizard PRD)—— 按 certificateId 展示本次签发 / 续签各域名的挑战时间线
  * (§7.11 步骤,禁假进度条)。DNS-01「等待手动配置」展示待加 TXT(名/值 mono + 复制,§7.10)+「我已添加,
- * 去校验」→ confirm;HTTP-01 展示自动进度;失败可重试。多域名整体判定(flows/acme §3.4)。SSE 实时刷新。
+ * 去校验」→ confirm;HTTP-01 支持自动和手动上传预检;失败可重试。多域名整体判定(flows/acme §3.4)。SSE 实时刷新。
  * 首签 / 续签无差异(本页不感知,DEA1);从证书详情「查看验证」或签发后进入。
  */
+import { HttpUpload } from "@/components/acme/http-upload";
 import { useNavigate, useParams } from "react-router";
 import {
   BadgeCheck,
@@ -23,6 +24,7 @@ import {
   useChallenge,
   useChallenges,
   useConfirmChallenge,
+  useDnsPrecheck,
   useRetryChallenge,
 } from "@/lib/queries";
 import type { ChallengeStatus, ChallengeSummary, ValidationMethod } from "@/bindings";
@@ -49,7 +51,7 @@ interface Phase {
 }
 
 function phasesFor(method: ValidationMethod): Phase[] {
-  if (method === "dns_01") {
+  if (method !== "http_01") {
     return [
       { status: "pending", label: "待验证" },
       { status: "awaiting_manual", label: "等待手动配置" },
@@ -126,14 +128,15 @@ function ChallengeTimeline({
 function ChallengeCard({ challenge }: { challenge: ChallengeSummary }) {
   const c = challenge;
   const isDns = c.validationMethod === "dns_01";
-  // 仅 DNS-01 需拉详情取 TXT(HTTP-01 自动、摘要即够)。
-  const detailQ = useChallenge(c.id, isDns && (c.status === "awaiting_manual" || c.status === "failed"));
+  const manualHttp = c.validationMethod === "http_01_manual";
+  const detailQ = useChallenge(c.id, c.status === "awaiting_manual");
   const confirm = useConfirmChallenge();
+  const dnsCheck = useDnsPrecheck();
   const retry = useRetryChallenge();
 
   const onConfirm = () =>
     confirm.mutate(c.id, {
-      onSuccess: () => toast.success("已提交校验,等待 CA 验证"),
+      onSuccess: (result) => result.status === "failed" ? toast.error(result.failedReason ?? "验证失败") : toast.success("已提交 CA 验证"),
       onError: (e) => toast.error(e instanceof ApiError ? e.message : "提交失败"),
     });
   const onRetry = () =>
@@ -147,15 +150,24 @@ function ChallengeCard({ challenge }: { challenge: ChallengeSummary }) {
 
   return (
     <Card className="gap-0 overflow-hidden py-0">
-      <CardHeader className="flex-row items-center justify-between gap-2 border-b border-border py-3">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 [.border-b]:pb-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-2">
           <Mono className="truncate font-medium">{hostname}</Mono>
           <ValidationMethodBadge method={c.validationMethod} />
         </div>
         <StatusBadge status={c.status} />
       </CardHeader>
-      <CardContent className="space-y-3 py-4">
-        <ChallengeTimeline method={c.validationMethod} status={c.status} />
+      <CardContent className="grid min-w-0 gap-4 px-4 py-4 sm:px-5 md:grid-cols-[9rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)]">
+        <div className="hidden border-r border-border md:block">
+          <ChallengeTimeline method={c.validationMethod} status={c.status} />
+        </div>
+        <div className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
+        {manualHttp && c.status === "awaiting_manual" && (
+          detailQ.isError ? <ErrorState error={detailQ.error} onRetry={() => void detailQ.refetch()} /> :
+            detail ? <HttpUpload detail={detail} /> : <Skeleton className="h-36 w-full" />
+        )}
+        {manualHttp && c.status === "validating" && <p className="text-sm">已提交 CA，请保留验证文件，等待验证结果。</p>}
+        {manualHttp && c.status === "passed" && <p className="text-sm">验证通过。如已上传验证文件，现在可以删除。</p>}
 
         {/* DNS-01 等待手动配置:展示 TXT + 确认(CT4)*/}
         {isDns && c.status === "awaiting_manual" && (
@@ -163,7 +175,7 @@ function ChallengeCard({ challenge }: { challenge: ChallengeSummary }) {
             <div className="flex items-start gap-2 text-sm text-warning-muted-foreground">
               <Hourglass className="mt-0.5 size-4 shrink-0 text-warning" />
               <p>
-                在你的 DNS 服务商处为该域名添加下列 TXT 记录,生效后点「我已添加,去校验」;CA 校验通过后可移除。
+                在 DNS 服务商处添加下列 TXT 记录，预检通过后提交 CA。验证成功后可移除记录。
               </p>
             </div>
             {detailQ.isLoading ? (
@@ -183,20 +195,32 @@ function ChallengeCard({ challenge }: { challenge: ChallengeSummary }) {
                 </div>
               </div>
             ) : null}
-            <Button size="sm" onClick={onConfirm} disabled={confirm.isPending}>
-              {confirm.isPending ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
-              我已添加,去校验
-            </Button>
+            <p role="status" className="text-xs">
+              {dnsCheck.error ? dnsCheck.error.message : dnsCheck.isSuccess &&
+                (dnsCheck.data.propagated ? "预检通过，TXT 记录匹配。" :
+                  dnsCheck.data.observedValues.length ? "TXT 内容不匹配，请核对本次记录值。" : "暂未查到 TXT 记录，请核对记录名或等待 DNS 生效。")}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => dnsCheck.mutate(c.id)}
+                disabled={!detail?.dnsTxtValue || dnsCheck.isPending || confirm.isPending}>
+                {dnsCheck.isPending && <Loader2 className="animate-spin" />}预检 TXT 记录
+              </Button>
+              <Button size="sm" onClick={onConfirm} disabled={!dnsCheck.data?.propagated || confirm.isPending}>
+                {confirm.isPending ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
+                提交 CA 验证
+              </Button>
+            </div>
           </div>
         )}
 
         {/* HTTP-01 自动进度说明 */}
-        {!isDns && (c.status === "pending" || c.status === "validating") && (
+        {c.validationMethod === "http_01" && (c.status === "pending" || c.status === "validating") && (
           <p className="text-xs text-muted-foreground">
             HTTP-01 由系统自动放置验证文件并请求 CA 校验,无需手动介入;完成后本页实时更新。
           </p>
         )}
 
+        {c.status === "cancelled" && <p className="text-sm">任务已取消，请勿再上传本次验证文件。</p>}
         {/* 失败:原因概要 + 重试(CT7)*/}
         {c.status === "failed" && (
           <div className="space-y-2">
@@ -219,6 +243,7 @@ function ChallengeCard({ challenge }: { challenge: ChallengeSummary }) {
         {c.status === "passed" && isDns && (
           <p className="text-xs text-muted-foreground">验证已通过,可移除该域名的 TXT 记录。</p>
         )}
+        </div>
       </CardContent>
     </Card>
   );
@@ -227,7 +252,7 @@ function ChallengeCard({ challenge }: { challenge: ChallengeSummary }) {
 // ---------- 整体判定横幅(多域名,flows/acme §3.4)----------
 
 function OverallBanner({ challenges }: { challenges: ChallengeSummary[] }) {
-  const allPassed = challenges.every((c) => c.status === "passed");
+  const allPassed = challenges.length > 0 && challenges.every((c) => c.status === "passed");
   const anyFailed = challenges.some((c) => c.status === "failed" || c.status === "cancelled");
   const anyAwaiting = challenges.some((c) => c.status === "awaiting_manual");
 
@@ -237,7 +262,7 @@ function OverallBanner({ challenges }: { challenges: ChallengeSummary[] }) {
   if (allPassed) {
     kind = "success";
     title = "全部域名验证通过";
-    desc = "证书已取得,状态由证书模块管理。";
+    desc = "请在证书详情中查看签发结果。";
   } else if (anyFailed) {
     kind = "danger";
     title = "本次验证未通过";
@@ -245,7 +270,7 @@ function OverallBanner({ challenges }: { challenges: ChallengeSummary[] }) {
   } else if (anyAwaiting) {
     kind = "warning";
     title = "有域名等待手动配置";
-    desc = "请为下方 DNS-01 域名添加 TXT 记录后点「我已添加,去校验」。";
+    desc = "请按各域名的提示上传文件或添加 TXT 记录，再提交验证。";
   } else {
     kind = "info";
     title = "验证进行中";
@@ -306,7 +331,7 @@ export function ChallengeWizardPage() {
 
   if (certQ.isLoading) {
     return (
-      <div className="mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-6 lg:p-8">
+      <div className="mx-auto w-full max-w-5xl space-y-4 p-4 sm:p-6 lg:p-8">
         <Skeleton className="h-8 w-56" />
         <Skeleton className="h-40 rounded-xl" />
       </div>
@@ -316,7 +341,7 @@ export function ChallengeWizardPage() {
   if (certQ.isError || !certQ.data) {
     const notFound = certQ.error instanceof ApiError && certQ.error.code === "cert_not_found";
     return (
-      <div className="mx-auto w-full max-w-4xl p-4 sm:p-6 lg:p-8">
+      <div className="mx-auto w-full max-w-5xl p-4 sm:p-6 lg:p-8">
         {header}
         {notFound ? (
           <EmptyState
@@ -337,7 +362,7 @@ export function ChallengeWizardPage() {
   // 自签证书不经 ACME 验证。
   if (cert.issuanceMethod === "self_signed") {
     return (
-      <div className="mx-auto w-full max-w-4xl p-4 sm:p-6 lg:p-8">
+      <div className="mx-auto w-full max-w-5xl p-4 sm:p-6 lg:p-8">
         {header}
         <EmptyState
           Icon={Landmark}
@@ -355,16 +380,20 @@ export function ChallengeWizardPage() {
 
   const all = chalQ.data?.items ?? [];
   // 聚焦「本次」:取最近一次任务(挑战 createdAt 最大者所属 task)的各域名挑战。
-  const latestTaskId = all.length
-    ? all.reduce((a, b) => (a.createdAt >= b.createdAt ? a : b)).taskId
-    : null;
+  const latestTaskId = cert.activeTaskId ?? all[0]?.taskId;
   const challenges = latestTaskId ? all.filter((c) => c.taskId === latestTaskId) : [];
   challenges.sort((a, b) => (a.domainHostname ?? "").localeCompare(b.domainHostname ?? ""));
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-6 lg:p-8">
+    <div className="mx-auto w-full max-w-5xl space-y-4 p-4 sm:p-6 lg:p-8">
       {header}
 
+      {!cert.activeTaskId && cert.lastError && !challenges.some(c => c.failedReason === cert.lastError) && (
+        <Alert variant="destructive">
+          <CircleX /><AlertTitle>最近一次任务失败</AlertTitle>
+          <AlertDescription className="[overflow-wrap:anywhere]">{cert.lastError}</AlertDescription>
+        </Alert>
+      )}
       {chalQ.isError ? (
         <ErrorState error={chalQ.error} onRetry={() => void chalQ.refetch()} />
       ) : chalQ.isLoading ? (
@@ -386,15 +415,13 @@ export function ChallengeWizardPage() {
         )
       ) : (
         <>
-          <OverallBanner challenges={challenges} />
+          {challenges.length > 1 && <OverallBanner challenges={challenges} />}
           <div className="space-y-3">
             {challenges.map((c) => (
               <ChallengeCard key={c.id} challenge={c} />
             ))}
           </div>
-          <p className="text-xs text-muted-foreground">
-            多域名(SAN)各跑一个挑战、可分别处于不同状态;全部通过方可取证,任一失败 / 取消则整体失败。
-          </p>
+          {challenges.length > 1 && <p className="text-xs text-muted-foreground">所有域名通过验证后才能签发证书。</p>}
         </>
       )}
     </div>

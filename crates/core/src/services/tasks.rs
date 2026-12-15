@@ -212,6 +212,7 @@ pub struct CancelOutcome {
 /// 取消任务(B2,TT5/TT6)。queued→已取消(TT5);running→尽力取消(TT6,在途 CA 操作可能仍生效,
 /// 由证书下次扫描据实校正 DT2)。随后驱动证书回退 T21–T24(certificates 状态机唯一真相)。
 pub async fn cancel_task(ctx: &CoreContext, id: &str) -> CoreResult<CancelOutcome> {
+    let _guard = ctx.lock_order(id).await;
     let db = &ctx.db;
     let task = tasks::Entity::find_by_id(id)
         .one(db)
@@ -239,6 +240,9 @@ pub async fn cancel_task(ctx: &CoreContext, id: &str) -> CoreResult<CancelOutcom
         status: TaskStatus::Cancelled,
     });
 
+    if was_running {
+        crate::services::executor::cancel_manual_challenges(ctx, id).await?;
+    }
     // 驱动证书回退(T21–T24);证书状态机唯一真相,本模块只触发(其内部发 certificate_status_changed)。
     cert_svc::rollback_on_cancel(ctx, &task).await?;
     dashboard::emit_changed(ctx).await;

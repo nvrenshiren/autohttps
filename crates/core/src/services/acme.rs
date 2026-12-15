@@ -189,6 +189,7 @@ pub async fn http01_get(
     ctx: &CoreContext,
     domain_id: &str,
 ) -> CoreResult<http01_validation_configs::Model> {
+    super::webroot::require_server(ctx)?;
     http01_validation_configs::Entity::find_by_id(domain_id)
         .one(&ctx.db)
         .await?
@@ -202,9 +203,7 @@ pub async fn http01_put(
     webroot_path: String,
 ) -> CoreResult<http01_validation_configs::Model> {
     let db = &ctx.db;
-    if webroot_path.trim().is_empty() {
-        return Err(CoreError::validation("webrootPath 不能为空"));
-    }
+    let webroot_path = super::webroot::validate(ctx, &webroot_path).await?;
     // 域名须存在(共享规则 domain_not_found)
     if domains::Entity::find_by_id(domain_id)
         .one(db)
@@ -213,27 +212,7 @@ pub async fn http01_put(
     {
         return Err(CoreError::new(ErrorCode::DomainNotFound, "域名不存在"));
     }
-    let now = now_rfc3339();
-    match http01_validation_configs::Entity::find_by_id(domain_id)
-        .one(db)
-        .await?
-    {
-        Some(existing) => {
-            let mut a: http01_validation_configs::ActiveModel = existing.into();
-            a.webroot_path = Set(webroot_path);
-            a.updated_at = Set(now);
-            Ok(a.update(db).await?)
-        }
-        None => {
-            let a = http01_validation_configs::ActiveModel {
-                domain_id: Set(domain_id.to_string()),
-                webroot_path: Set(webroot_path),
-                created_at: Set(now.clone()),
-                updated_at: Set(now),
-            };
-            Ok(a.insert(db).await?)
-        }
-    }
+    super::webroot::save(db, domain_id, webroot_path).await
 }
 
 // ============ 账户注册(A1 / AT1)+ instant-acme 客户端 ============
@@ -536,7 +515,15 @@ pub async fn delete_account(ctx: &CoreContext, id: &str) -> CoreResult<()> {
 
 // ============ 挑战确认 / 重试(B4/B5,委派执行器 ACME 机制)============
 
-/// DNS-01 确认已添加 TXT(B4,CT4)→ 通知 CA 校验、全部就绪续推 finalize。返回更新后的挑战详情。
+pub async fn http_precheck(ctx: &CoreContext, id: &str) -> CoreResult<()> {
+    let row = challenge_get(ctx, id).await?;
+    let hostname = row
+        .domain_hostname
+        .ok_or_else(|| CoreError::validation("挑战域名不存在"))?;
+    super::http_precheck::check(&hostname, &row.challenge).await
+}
+
+/// 手动挑战确认(B4,CT4)→ 通知 CA 校验、全部就绪续推 finalize。返回更新后的挑战详情。
 pub async fn confirm_challenge(ctx: &CoreContext, id: &str) -> CoreResult<ChallengeRow> {
     crate::services::executor::confirm_challenge(ctx, id).await?;
     challenge_get(ctx, id).await

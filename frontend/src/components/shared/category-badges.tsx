@@ -1,5 +1,6 @@
 /** 分类标签(§3.5)—— 中性 outline,不占语义色(防彩虹汤)。 */
 import { KeyRound, Landmark } from "lucide-react";
+import { validationLabels } from "@/lib/validation-methods";
 import { Badge } from "@/components/ui/badge";
 import type { IssuanceMethod, TaskTrigger, TaskType, ValidationMethod } from "@/bindings";
 
@@ -19,7 +20,7 @@ export function IssuanceMethodBadge({ method }: { method: IssuanceMethod }) {
 
 export function ValidationMethodBadge({ method }: { method: ValidationMethod | null }) {
   if (!method) return <span className="text-muted-foreground">—</span>;
-  return <Badge variant="outline">{method === "http_01" ? "HTTP-01" : "DNS-01"}</Badge>;
+  return <Badge variant="outline">{validationLabels[method]}</Badge>;
 }
 
 export function WildcardBadge() {

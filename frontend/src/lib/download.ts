@@ -39,7 +39,15 @@ export async function downloadFile(
     }
     throw new Error(message);
   }
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  return saveFile(new Uint8Array(await res.arrayBuffer()), filename, opts, res.headers.get("content-type") ?? undefined);
+}
+
+export async function saveFile(
+  bytes: Uint8Array<ArrayBuffer>,
+  filename: string,
+  opts: DownloadOptions = {},
+  type = "application/octet-stream",
+): Promise<boolean> {
 
   // 桌面形态:原生保存对话框选路径 + writeFile 写盘。isTauri() 二次确认 IPC 就绪,
   // 万一 runMode 判为桌面但非 Tauri 环境(不应发生),安全退回 webview 下载。
@@ -61,7 +69,6 @@ export async function downloadFile(
   }
 
   // 服务器形态 / 兜底:blob → objectURL → anchor 下载。
-  const type = res.headers.get("content-type") ?? "application/octet-stream";
   const url = URL.createObjectURL(new Blob([bytes], { type }));
   const a = document.createElement("a");
   a.href = url;

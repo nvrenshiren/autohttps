@@ -101,6 +101,10 @@ pub fn app(ctx: CoreContext) -> Router {
         .route("/acme/challenges", get(acme::challenges_list))
         .route("/acme/challenges/{id}", get(acme::challenge_get))
         .route(
+            "/acme/challenges/{id}/http-precheck",
+            post(acme::http_precheck),
+        )
+        .route(
             "/acme/challenges/{id}/dns-precheck",
             get(acme::dns_precheck),
         )

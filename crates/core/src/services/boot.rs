@@ -4,9 +4,11 @@
 //! (多步写中途崩溃遗留的无引用 `.age` 文件);3) **启动即全量扫描**(证书 T6/T10、根 CA L3)
 //! + 4) 依 settings **自动续签**(经任务队列)。执行器/扫描周期任务由 bin 在本序列之后 spawn。
 
-use crate::domain::enums::TaskStatus;
+use crate::domain::enums::{ChallengeStatus, TaskStatus};
 use crate::domain::error::CoreResult;
-use crate::persistence::entities::{acme_accounts, certificates, root_cas, sync_configs, tasks};
+use crate::persistence::entities::{
+    acme_accounts, certificate_domains, certificates, challenges, root_cas, sync_configs, tasks,
+};
 use crate::services::context::CoreContext;
 use crate::util::now_rfc3339;
 use sea_orm::*;
@@ -22,9 +24,38 @@ pub async fn recover_tasks(ctx: &CoreContext) -> CoreResult<u64> {
         .filter(tasks::Column::Status.eq(TaskStatus::Running))
         .all(db)
         .await?;
-    let n = running.len() as u64;
+    let mut n = 0;
     let now = now_rfc3339();
     for t in running {
+        // 已完整准备的手动订单正在等待用户操作，不属于中断的执行任务。
+        let rows = challenges::Entity::find()
+            .filter(challenges::Column::TaskId.eq(&t.id))
+            .all(db)
+            .await?;
+        if rows
+            .iter()
+            .any(|c| c.status == ChallengeStatus::AwaitingManual)
+            && rows.iter().all(|c| {
+                matches!(
+                    c.status,
+                    ChallengeStatus::AwaitingManual
+                        | ChallengeStatus::Validating
+                        | ChallengeStatus::Passed
+                ) && c.authorization_url.is_some()
+            })
+        {
+            let ids: HashSet<_> = certificate_domains::Entity::find()
+                .filter(certificate_domains::Column::CertificateId.eq(&t.certificate_id))
+                .all(db)
+                .await?
+                .into_iter()
+                .map(|row| row.domain_id)
+                .collect();
+            if ids.len() == rows.len() && rows.iter().all(|c| ids.contains(&c.domain_id)) {
+                continue;
+            }
+        }
+        n += 1;
         let mut a: tasks::ActiveModel = t.into();
         a.status = Set(TaskStatus::Failed);
         a.finished_at = Set(Some(now.clone()));

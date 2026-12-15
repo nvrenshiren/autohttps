@@ -1,5 +1,6 @@
 //! 域名服务(API domains)—— 全实现 CRUD。证书态为**只读投影**(经 `certificate_domains` 反查)。
 
+use super::webroot;
 use crate::domain::enums::{CertificateStatus, IssuanceMethod, ValidationMethod};
 use crate::domain::error::{CoreError, CoreResult, ErrorCode};
 use crate::domain::rules::worst_projection;
@@ -27,6 +28,7 @@ pub struct DomainCertProjection {
 }
 
 pub struct DomainDetailData {
+    pub webroot_path: Option<String>,
     pub row: DomainRow,
     pub certificates: Vec<DomainCertProjection>,
 }
@@ -68,6 +70,7 @@ pub struct DomainListFilter {
 }
 
 pub struct CreateDomainInput {
+    pub webroot_path: Option<String>,
     pub hostname: String,
     pub group_name: Option<String>,
     pub remark: Option<String>,
@@ -77,6 +80,7 @@ pub struct CreateDomainInput {
 /// PATCH:外层 None=不改;Some(None)=清空;Some(Some(v))=设值。`hostname_attempted` 表示请求体含 hostname。
 #[derive(Default)]
 pub struct UpdateDomainInput {
+    pub webroot_path: Option<String>,
     pub group_name: Option<Option<String>>,
     pub remark: Option<Option<String>>,
     pub validation_method: Option<Option<ValidationMethod>>,
@@ -137,7 +141,9 @@ async fn domain_cert_projection(
         .collect())
 }
 
-async fn build_row(db: &DatabaseConnection, domain: domains::Model) -> CoreResult<DomainRow> {
+async fn build_row(ctx: &CoreContext, mut domain: domains::Model) -> CoreResult<DomainRow> {
+    let db = &ctx.db;
+    domain.validation_method = webroot::effective(ctx, domain.validation_method);
     let projections = domain_cert_projection(db, &domain.id).await?;
     let statuses: Vec<CertificateStatus> = projections.iter().map(|p| p.status).collect();
     Ok(DomainRow {
@@ -180,7 +186,7 @@ pub async fn list(ctx: &CoreContext, filter: DomainListFilter) -> CoreResult<Pag
         let models = query.all(db).await?;
         let mut rows = Vec::with_capacity(models.len());
         for m in models {
-            let row = build_row(db, m).await?;
+            let row = build_row(ctx, m).await?;
             if filter.certificate_state.matches(row.worst_status) {
                 rows.push(row);
             }
@@ -206,7 +212,7 @@ pub async fn list(ctx: &CoreContext, filter: DomainListFilter) -> CoreResult<Pag
 
     let mut items = Vec::with_capacity(models.len());
     for m in models {
-        items.push(build_row(db, m).await?);
+        items.push(build_row(ctx, m).await?);
     }
     Ok(Paged {
         items,
@@ -218,10 +224,16 @@ pub async fn list(ctx: &CoreContext, filter: DomainListFilter) -> CoreResult<Pag
 
 pub async fn get(ctx: &CoreContext, id: &str) -> CoreResult<DomainDetailData> {
     let db = &ctx.db;
-    let domain = domains::Entity::find_by_id(id)
+    let mut domain = domains::Entity::find_by_id(id)
         .one(db)
         .await?
         .ok_or_else(|| CoreError::new(ErrorCode::DomainNotFound, "域名不存在"))?;
+    domain.validation_method = webroot::effective(ctx, domain.validation_method);
+    let webroot_path = if domain.validation_method == Some(ValidationMethod::Http01) {
+        webroot::configured(ctx, id).await?
+    } else {
+        None
+    };
     let certificates = domain_cert_projection(db, id).await?;
     let statuses: Vec<CertificateStatus> = certificates.iter().map(|p| p.status).collect();
     let row = DomainRow {
@@ -229,7 +241,33 @@ pub async fn get(ctx: &CoreContext, id: &str) -> CoreResult<DomainDetailData> {
         worst_status: worst_projection(&statuses),
         domain,
     };
-    Ok(DomainDetailData { row, certificates })
+    Ok(DomainDetailData {
+        row,
+        certificates,
+        webroot_path,
+    })
+}
+
+async fn validation_path(
+    ctx: &CoreContext,
+    method: Option<ValidationMethod>,
+    path: Option<String>,
+    existing_id: Option<&str>,
+) -> CoreResult<Option<String>> {
+    if method != Some(ValidationMethod::Http01) {
+        if path.is_some() {
+            return Err(CoreError::validation(
+                "只有服务器版 Webroot 自动验证可以设置网站根目录",
+            ));
+        }
+        return Ok(None);
+    }
+    let raw = match (path, existing_id) {
+        (Some(value), _) => value,
+        (None, Some(id)) => webroot::configured(ctx, id).await?.unwrap_or_default(),
+        _ => String::new(),
+    };
+    webroot::validate(ctx, &raw).await.map(Some)
 }
 
 pub async fn create(ctx: &CoreContext, input: CreateDomainInput) -> CoreResult<DomainDetailData> {
@@ -238,12 +276,20 @@ pub async fn create(ctx: &CoreContext, input: CreateDomainInput) -> CoreResult<D
     let hostname = input.hostname.trim().to_string();
 
     // 通配符 ⇒ 验证方式须 dns_01(共享规则,domains §2.3)
-    if is_wildcard && matches!(input.validation_method, Some(ValidationMethod::Http01)) {
+    if is_wildcard
+        && matches!(
+            input.validation_method,
+            Some(ValidationMethod::Http01 | ValidationMethod::Http01Manual)
+        )
+    {
         return Err(CoreError::new(
             ErrorCode::WildcardRequiresDns01,
             "通配符域名的验证方式必须为 dns_01",
         ));
     }
+
+    let method = webroot::effective(ctx, input.validation_method);
+    let webroot_path = validation_path(ctx, method, input.webroot_path, None).await?;
 
     // 同实例唯一(B1)
     let exists = domains::Entity::find()
@@ -262,14 +308,20 @@ pub async fn create(ctx: &CoreContext, input: CreateDomainInput) -> CoreResult<D
         id: Set(new_id()),
         hostname: Set(hostname),
         is_wildcard: Set(is_wildcard),
-        validation_method: Set(input.validation_method),
+        validation_method: Set(method),
         group_name: Set(input.group_name.filter(|s| !s.is_empty())),
         remark: Set(input.remark.filter(|s| !s.is_empty())),
         created_at: Set(now.clone()),
         updated_at: Set(now),
     };
-    let domain = model.insert(db).await?;
+    let txn = db.begin().await?;
+    let domain = model.insert(&txn).await?;
+    if let Some(path) = &webroot_path {
+        webroot::save(&txn, &domain.id, path.clone()).await?;
+    }
+    txn.commit().await?;
     Ok(DomainDetailData {
+        webroot_path,
         row: DomainRow {
             domain,
             certificate_count: 0,
@@ -298,7 +350,9 @@ pub async fn update(
 
     // 通配符约束(共享规则)
     if domain.is_wildcard {
-        if let Some(Some(ValidationMethod::Http01)) = input.validation_method {
+        if let Some(Some(ValidationMethod::Http01 | ValidationMethod::Http01Manual)) =
+            input.validation_method
+        {
             return Err(CoreError::new(
                 ErrorCode::WildcardRequiresDns01,
                 "通配符域名的验证方式必须为 dns_01",
@@ -306,6 +360,11 @@ pub async fn update(
         }
     }
 
+    let method = webroot::effective(
+        ctx,
+        input.validation_method.unwrap_or(domain.validation_method),
+    );
+    let webroot_path = validation_path(ctx, method, input.webroot_path, Some(id)).await?;
     let mut active: domains::ActiveModel = domain.into();
     if let Some(g) = input.group_name {
         active.group_name = Set(g.filter(|s| !s.is_empty()));
@@ -313,11 +372,16 @@ pub async fn update(
     if let Some(r) = input.remark {
         active.remark = Set(r.filter(|s| !s.is_empty()));
     }
-    if let Some(vm) = input.validation_method {
-        active.validation_method = Set(vm);
+    if input.validation_method.is_some() {
+        active.validation_method = Set(method);
     }
     active.updated_at = Set(now_rfc3339());
-    active.update(db).await?;
+    let txn = db.begin().await?;
+    active.update(&txn).await?;
+    if let Some(path) = webroot_path {
+        webroot::save(&txn, id, path).await?;
+    }
+    txn.commit().await?;
 
     get(ctx, id).await
 }

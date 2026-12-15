@@ -219,7 +219,7 @@
 | 任务触发方式 | tasks(§2.2) | `manual` `auto` `cleanup` |
 | ACME 账户状态 | acme(flows/acme §2.1) | `unconfigured` `registering` `registered` `registration_failed` |
 | 验证挑战状态 | acme(flows/acme §3.1) | `pending` `awaiting_manual` `validating` `passed` `failed` `cancelled` |
-| 验证方式类别 | acme/domains | `http_01` `dns_01`(对应 glossary HTTP-01(webroot) / DNS-01(手动);wire 标识用 snake_case,展示名归前端 i18n) |
+| 验证方式类别 | acme/domains | `http_01` `http_01_manual` `dns_01`(分别对应 HTTP-01 自动写入、HTTP-01 手动上传和 DNS-01 手动添加 TXT;wire 标识用 snake_case,展示名归前端 i18n) |
 | 根 CA 状态 | local-ca(flows/local-ca §2.1) | `active` `expired` |
 | 签发方式 | certificates(DS3) | `acme` `self_signed`(公共 ACME / 自签根 CA) |
 | 运行形态 | settings(DS5) | `desktop` `server` |

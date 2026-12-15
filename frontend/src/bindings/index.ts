@@ -41,7 +41,7 @@ export type ChallengeStatus =
   | "failed"
   | "cancelled";
 
-export type ValidationMethod = "http_01" | "dns_01";
+export type ValidationMethod = "http_01" | "http_01_manual" | "dns_01";
 export type RootCaStatus = "active" | "expired";
 export type RunMode = "desktop" | "server";
 
@@ -198,11 +198,13 @@ export interface DomainCertificateRef {
 }
 
 export interface DomainDetail extends DomainSummary {
+  webrootPath: string | null;
   createdAt: string;
   certificates: DomainCertificateRef[];
 }
 
 export interface CreateDomainRequest {
+  webrootPath?: string;
   hostname: string;
   groupName?: string;
   remark?: string;
@@ -210,6 +212,7 @@ export interface CreateDomainRequest {
 }
 
 export interface UpdateDomainRequest {
+  webrootPath?: string;
   groupName?: string | null;
   remark?: string | null;
   validationMethod?: ValidationMethod | null;

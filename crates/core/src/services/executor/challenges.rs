@@ -4,21 +4,26 @@ use super::*;
 use crate::domain::enums::{ChallengeStatus, ValidationMethod};
 use crate::domain::events::DomainEvent;
 use crate::persistence::entities::{
-    acme_accounts, certificate_domains, certificates, challenges, domains,
-    http01_validation_configs, tasks,
+    acme_accounts, certificate_domains, certificates, challenges, domains, tasks,
 };
 use crate::services::acme as acme_service;
 use crate::util::{new_id, now_rfc3339};
 use instant_acme::{ChallengeType, Order};
 use std::path::{Path, PathBuf};
 
-/// DNS-01 确认(去桩,CT4)——用户已加 TXT,通知 CA 校验;全部挑战不再等待手动即续推 finalize。
+/// 手动确认，HTTP-01 在通知 CA 前强制重新预检。全部挑战不再等待手动即续推 finalize。
 ///
 /// 单挑战 `awaiting_manual → validating`(set_ready 通知 CA);若本任务已无 `awaiting_manual`/`pending`
 /// 挑战(全部就绪),重建订单驱动 finalize → 证书 valid、任务 succeeded;否则等其余挑战确认。
 /// worker 不参与本流程(挂起任务停在 `running`),由本函数(api 请求线程)推进,不卡死执行器。
 pub(crate) async fn confirm_challenge(ctx: &CoreContext, challenge_id: &str) -> CoreResult<()> {
     let db = &ctx.db;
+    let task_id = challenges::Entity::find_by_id(challenge_id)
+        .one(db)
+        .await?
+        .ok_or_else(|| CoreError::new(ErrorCode::ChallengeNotFound, "挑战不存在"))?
+        .task_id;
+    let _guard = ctx.lock_order(&task_id).await;
     let challenge = challenges::Entity::find_by_id(challenge_id)
         .one(db)
         .await?
@@ -30,6 +35,17 @@ pub(crate) async fn confirm_challenge(ctx: &CoreContext, challenge_id: &str) -> 
         ));
     }
     let (task, cert, account_row) = challenge_task_context(ctx, &challenge).await?;
+    if task.status != TaskStatus::Running
+        || !matches!(
+            cert.status,
+            CertificateStatus::Issuing | CertificateStatus::Renewing
+        )
+    {
+        return Err(CoreError::new(
+            ErrorCode::ChallengeNotAwaitingManual,
+            "任务已结束，请从证书详情重试",
+        ));
+    }
     let hostname = domains::Entity::find_by_id(&challenge.domain_id)
         .one(db)
         .await?
@@ -40,13 +56,32 @@ pub(crate) async fn confirm_challenge(ctx: &CoreContext, challenge_id: &str) -> 
         .clone()
         .ok_or_else(|| CoreError::internal("挑战缺少订单引用,无法确认"))?;
 
-    // 重建订单 → 定位本域名授权的 DNS-01 挑战 → 通知 CA 就绪(set_ready)。
+    let (kind, action) = match challenge.validation_method {
+        ValidationMethod::Http01Manual => {
+            crate::services::http_precheck::check(&hostname, &challenge).await?;
+            (ChallengeType::Http01, "HTTP-01 文件预检通过")
+        }
+        ValidationMethod::Dns01 => (ChallengeType::Dns01, "已确认 TXT"),
+        ValidationMethod::Http01 => return Err(CoreError::validation("自动模式无需确认")),
+    };
+
     let acme_account = acme_service::load_acme_account(ctx, &account_row).await?;
     let mut order = acme_account
         .order(order_url)
         .await
         .map_err(acme_service::map_acme_err)?;
-    set_ready_for_domain(&mut order, &hostname, ChallengeType::Dns01).await?;
+    let ready = if order.state().status == instant_acme::OrderStatus::Invalid {
+        Err(super::acme::order_failure(&mut order, "订单已失效").await)
+    } else {
+        set_ready_for_domain(&mut order, &hostname, kind).await
+    };
+    if let Err(err) = ready {
+        fail_task_challenges(ctx, &task.id, &err.message).await;
+        drive_cert_failure(ctx, &cert, task.task_type, &err.message).await?;
+        fail_task(ctx, &task, &err.message).await?;
+        dashboard::emit_changed(ctx).await;
+        return Err(err);
+    }
 
     // CT4:awaiting_manual → validating
     update_challenge_status(
@@ -62,7 +97,7 @@ pub(crate) async fn confirm_challenge(ctx: &CoreContext, challenge_id: &str) -> 
         ctx,
         &task.id,
         "info",
-        &format!("域名 {hostname}:已确认 TXT,通知 CA 校验"),
+        &format!("域名 {hostname}:{action}，已通知 CA 校验"),
     )
     .await?;
 
@@ -82,17 +117,10 @@ pub(crate) async fn confirm_challenge(ctx: &CoreContext, challenge_id: &str) -> 
         return Ok(());
     }
 
-    // 全部就绪 → 续推(仅当证书仍处进行中态,防重复 finalize)。
-    if !matches!(
-        cert.status,
-        CertificateStatus::Issuing | CertificateStatus::Renewing
-    ) {
-        dashboard::emit_changed(ctx).await;
-        return Ok(());
-    }
     match super::acme::finalize_acme_order(ctx, &task, &cert, &mut order).await {
         Ok(summary) => succeed_task(ctx, &task, &summary).await?,
         Err(e) => {
+            fail_task_challenges(ctx, &task.id, &e.message).await;
             drive_cert_failure(ctx, &cert, task.task_type, &e.message).await?;
             fail_task(ctx, &task, &e.message).await?;
         }
@@ -206,32 +234,22 @@ pub(super) async fn acme_san_domains(
         .await?)
 }
 
-/// 解析域名 HTTP-01 webroot:有配置用之;无则用数据目录下临时 webroot(DEA5 / 本切片兜底)。
-pub(super) async fn resolve_webroot(
-    ctx: &CoreContext,
-    db: &DatabaseConnection,
-    domain_id: &str,
-) -> CoreResult<PathBuf> {
-    if let Some(cfg) = http01_validation_configs::Entity::find_by_id(domain_id)
-        .one(db)
-        .await?
-    {
-        Ok(PathBuf::from(cfg.webroot_path))
-    } else {
-        Ok(ctx.data_dir.join("acme-webroot").join(domain_id))
-    }
-}
-
 /// 在 webroot 下写 `.well-known/acme-challenge/<token>` 验证文件,返回其文件系统路径。
 pub(super) async fn write_challenge_file(
     webroot: &Path,
     token: &str,
     key_auth: &str,
 ) -> CoreResult<PathBuf> {
-    let dir = webroot.join(".well-known").join("acme-challenge");
-    tokio::fs::create_dir_all(&dir)
-        .await
-        .map_err(|e| CoreError::internal(format!("创建 webroot 目录失败: {e}")))?;
+    // 仅创建协议要求的两层子目录，不自动补建配置中缺失的网站根目录。
+    let mut dir = webroot.to_path_buf();
+    for part in [".well-known", "acme-challenge"] {
+        dir.push(part);
+        if let Err(e) = tokio::fs::create_dir(&dir).await {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(CoreError::internal(format!("创建验证目录失败: {e}")));
+            }
+        }
+    }
     let path = dir.join(token);
     tokio::fs::write(&path, key_auth.as_bytes())
         .await
@@ -315,6 +333,30 @@ pub(super) async fn update_challenge_status(
     Ok(())
 }
 
+pub(crate) async fn cancel_manual_challenges(ctx: &CoreContext, task_id: &str) -> CoreResult<()> {
+    let rows = task_challenges(&ctx.db, task_id).await?;
+    for ch in &rows {
+        if matches!(
+            ch.status,
+            ChallengeStatus::AwaitingManual
+                | ChallengeStatus::Pending
+                | ChallengeStatus::Validating
+        ) {
+            update_challenge_status(
+                ctx,
+                &ch.id,
+                task_id,
+                &ch.domain_id,
+                ChallengeStatus::Cancelled,
+                None,
+            )
+            .await?;
+        }
+    }
+    cleanup_http_challenge_files(ctx, &rows).await;
+    Ok(())
+}
+
 /// 将本任务全部挑战置失败(CT6,best-effort)并清理 HTTP-01 验证文件。
 pub(super) async fn fail_task_challenges(ctx: &CoreContext, task_id: &str, reason: &str) {
     let rows = match task_challenges(&ctx.db, task_id).await {
@@ -338,16 +380,12 @@ pub(super) async fn fail_task_challenges(ctx: &CoreContext, task_id: &str, reaso
             tracing::warn!(challenge_id = %ch.id, error = %error, "更新 ACME 挑战失败态失败");
         }
     }
-    cleanup_http_challenge_files(ctx, &ctx.db, &rows).await;
+    cleanup_http_challenge_files(ctx, &rows).await;
 }
 
 /// 清理 HTTP-01 验证文件(best-effort)。挑战行只存 URL 路径(`/.well-known/acme-challenge/<token>`),
 /// 据 token + 域名 webroot 重算文件系统路径删除;DNS-01 挑战无文件、跳过。
-pub(super) async fn cleanup_http_challenge_files(
-    ctx: &CoreContext,
-    db: &DatabaseConnection,
-    rows: &[challenges::Model],
-) {
+pub(super) async fn cleanup_http_challenge_files(ctx: &CoreContext, rows: &[challenges::Model]) {
     for ch in rows {
         if ch.validation_method != ValidationMethod::Http01 {
             continue;
@@ -355,10 +393,14 @@ pub(super) async fn cleanup_http_challenge_files(
         let Some(url_path) = ch.http_file_path.as_deref() else {
             continue;
         };
-        let Some(token) = url_path.rsplit('/').next().filter(|t| !t.is_empty()) else {
+        let Some(token) = url_path
+            .rsplit('/')
+            .next()
+            .filter(|t| crate::services::http_precheck::validate_token(t).is_ok())
+        else {
             continue;
         };
-        let webroot = match resolve_webroot(ctx, db, &ch.domain_id).await {
+        let webroot = match crate::services::webroot::resolve(ctx, &ch.domain_id).await {
             Ok(webroot) => webroot,
             Err(error) => {
                 tracing::warn!(domain_id = %ch.domain_id, error = %error, "解析 HTTP-01 webroot 失败,保留验证文件");

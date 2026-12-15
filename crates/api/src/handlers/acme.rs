@@ -128,7 +128,16 @@ pub async fn account_delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// DNS-01 确认已添加 TXT(B4,CT4)→ 通知 CA 校验、全部就绪续推 finalize;终态经 SSE。→ **202** + 挑战详情。
+/// 本机读取本次 HTTP-01 验证文件，仅检查，不通知 CA。
+pub async fn http_precheck(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    acme::http_precheck(&st.ctx, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 手动挑战确认(B4,CT4)→ 通知 CA 校验、全部就绪续推 finalize;终态经 SSE。→ **202** + 挑战详情。
 pub async fn challenge_confirm(
     State(st): State<AppState>,
     Path(id): Path<String>,

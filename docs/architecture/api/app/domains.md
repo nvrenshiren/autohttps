@@ -35,17 +35,20 @@
 
 ### 2.3 `POST /domains` — 新增(B1)
 
+桌面版提供 `http_01_manual` 和 `dns_01`。历史值及旧客户端传入的 `http_01` 在桌面版按 `http_01_manual` 处理。服务器版保留 `http_01`，域名和 Webroot 目录在同一事务中保存。非自动模式不能传入 `webrootPath`。
+
 ```ts
 interface CreateDomainRequest {
   hostname: string;                    // 身份;服务层校验格式,据 '*.' 前缀判定 isWildcard
   groupName?: string;
   remark?: string;
-  validationMethod?: ValidationMethod; // 'http_01' | 'dns_01';通配符须 dns_01
+  webrootPath?: string;               // 服务器版 Webroot 自动验证必填，须为已存在的网站根目录绝对路径
+  validationMethod?: ValidationMethod; // 'http_01' | 'http_01_manual' | 'dns_01';通配符须 dns_01
 }
 ```
 
 - **行为**:校验格式 + 同实例唯一 → 落库 → **201** + `DomainDetail`(证书态 `none`)。
-- **校验**:格式非法 → `400 validation_failed`;同实例 hostname 已存在 → `409 domain_already_exists`;通配符但 `validationMethod=http_01` → `422 wildcard_requires_dns01`。
+- **校验**:格式非法 → `400 validation_failed`;同实例 hostname 已存在 → `409 domain_already_exists`;通配符选择任一 HTTP-01 方式 → `422 wildcard_requires_dns01`。
 
 ### 2.4 `PATCH /domains/{id}` — 编辑(B2 · C2)
 
@@ -53,13 +56,14 @@ interface CreateDomainRequest {
 interface UpdateDomainRequest {                 // 均可选;仅改传入字段
   groupName?: string | null;                    // null 清除分组
   remark?: string | null;
+  webrootPath?: string;                        // Webroot 模式未传入时复验已保存目录
   validationMethod?: ValidationMethod | null;   // 设置/清除 验证方式类别关联(C2)
 }
 ```
 
 - **行为**:更新可变字段 → **200** + `DomainDetail`。
 - **hostname 不可改**(DECD2):请求体含 `hostname` → `422 hostname_immutable`(改名 = 删 + 增)。
-- **通配符约束**:对 `isWildcard=true` 域名设 `validationMethod=http_01` → `422 wildcard_requires_dns01`(**共享规则**)。
+- **通配符约束**:对 `isWildcard=true` 域名设置任一 HTTP-01 方式 → `422 wildcard_requires_dns01`(**共享规则**)。
 
 ### 2.5 `DELETE /domains/{id}` — 删除(B3)
 
@@ -84,6 +88,7 @@ interface DomainSummary {
   updatedAt: string;
 }
 interface DomainDetail extends DomainSummary {
+  webrootPath: string | null;                 // 仅服务器版 Webroot 自动验证返回
   createdAt: string;
   certificates: DomainCertificateRef[];         // 关联证书清单投影(C1;可跳转证书详情)
 }

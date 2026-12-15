@@ -445,8 +445,13 @@ pub async fn create(ctx: &CoreContext, input: IssueCertInput) -> CoreResult<Cert
                     "指定的 ACME 账户尚未注册成功",
                 ));
             }
-            // acme 需按域名验证方式
+            // 签发请求尽早反馈，执行器在建单前还会复验（涵盖续签、重试和旧配置）。
             for d in &found {
+                if super::webroot::effective(ctx, d.validation_method)
+                    == Some(ValidationMethod::Http01)
+                {
+                    super::webroot::resolve(ctx, &d.id).await?;
+                }
                 if d.validation_method.is_none() {
                     return Err(CoreError::new(
                         ErrorCode::DomainValidationMethodRequired,

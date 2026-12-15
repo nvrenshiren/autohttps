@@ -21,11 +21,12 @@
 | PUT | `/acme/http01-configs/{domainId}` | 设置/更新 webroot 路径 | B2 | — |
 | GET | `/acme/challenges` | 挑战列表(按任务/域名/状态筛选) | B6 | — |
 | GET | `/acme/challenges/{id}` | 挑战详情(TXT/HTTP 文件、状态) | B4 · B6 | — |
-| GET | `/acme/challenges/{id}/dns-precheck` | DNS-01 提交前本地预检 TXT 是否生效 | B4(可选) | — |
-| POST | `/acme/challenges/{id}/confirm` | DNS-01 确认已添加 TXT,触发校验 | B4 | CT4 |
+| GET | `/acme/challenges/{id}/dns-precheck` | DNS-01 提交前本地预检 TXT 是否生效 | B4 | — |
+| POST | `/acme/challenges/{id}/http-precheck` | 手动 HTTP-01 文件预检 | B4 | — |
+| POST | `/acme/challenges/{id}/confirm` | 手动 HTTP-01 或 DNS-01 确认并触发校验 | B4 | CT4 |
 | POST | `/acme/challenges/{id}/retry` | 挑战失败重试 | B5 | CT7 |
 
-> **验证方式向导(B1)= 前端编排**:调 domains `PATCH validationMethod`(类别落 domains)+ 本模块 `PUT /acme/http01-configs/{domainId}`(HTTP-01 webroot);无独立"向导"端点。
+> **验证方式配置(B1)**:域名 POST / PATCH 可同时提交 `validationMethod` 和 `webrootPath`。服务器版也可通过以下独立接口维护目录。
 > **执行验证挑战(B3)= 被 certificates 委托**:挑战由执行器在 `issue`/`renew` 任务运行时创建并推进(委托后端行为),**非页面直达端点**;operator 仅对 DNS-01 手动确认(confirm)、失败重试(retry)、查看(GET)。
 > **放弃挑战(CT9 使用者放弃)/ 上游取消(CT9·CT10)= 经 tasks 取消**:`POST /tasks/{id}/cancel` 取消上游签发/续签任务,联动挑战转 `cancelled`(acme §2 无独立"放弃挑战"操作)。
 
@@ -59,6 +60,8 @@ interface RegisterAcmeAccountRequest {
 
 ### 2.2 HTTP-01 webroot 配置(B2,DEA5)
 
+以下两个接口仅供服务器版使用，桌面版返回 `422 setting_not_applicable`。网站根目录必须是服务器上存在的目录，使用绝对路径。签发、续签和重试均在建单前复验，禁止临时目录兜底。
+
 - **`PUT /acme/http01-configs/{domainId}`** — 体 `{ webrootPath }`;按域名 upsert(1:0..1)。域名不存在 → `404 domain_not_found`;`webrootPath` 空 → `400 validation_failed`。→ 200/201 `Http01Config`。
 - **`GET /acme/http01-configs/{domainId}`** — 未配置 → `404 http01_config_not_found`。
 - 注:DNS-01 无常驻配置(挑战时动态生成 TXT,DS2),故本资源仅 HTTP-01。
@@ -69,9 +72,11 @@ interface RegisterAcmeAccountRequest {
 
 **`GET /acme/challenges/{id}`(B4·B6)** — `ChallengeDetail`(DNS-01 展示 TXT 名/值供复制;HTTP-01 展示文件路径/内容)。
 
-**`GET /acme/challenges/{id}/dns-precheck`(B4 可选)** — 本地 `hickory-resolver` 查询该挑战 TXT 是否已生效 → `{ propagated: boolean, observedValues: string[] }`;只读、不改挑战状态。仅 DNS-01 挑战适用,否则 `422 not_dns01_challenge`。
+**`GET /acme/challenges/{id}/dns-precheck`(B4)** — 本地 `hickory-resolver` 查询该挑战 TXT 是否已生效 → `{ propagated: boolean, observedValues: string[] }`;只读、不改挑战状态。仅 DNS-01 挑战适用,否则 `422 not_dns01_challenge`。
 
-**`POST /acme/challenges/{id}/confirm`(B4,CT4)** — DNS-01 确认已添加 TXT → 请求 CA 校验,挑战 `awaiting_manual→validating`(**202**);终态 `passed`/`failed` 经 SSE。仅 `awaiting_manual` 态可确认,否则 `409 challenge_not_awaiting_manual`。
+**`POST /acme/challenges/{id}/http-precheck`** — 只允许 `http_01_manual` 的 `awaiting_manual` 挑战。无请求体，按挑战域名和文件路径访问公网并核对内容。12 秒超时，最多跟随 10 次同主机标准端口 HTTP / HTTPS 跳转。返回 204 表示匹配，400 给出访问或内容错误，409 表示挑战状态或类型不适用。预检不改变挑战状态，不发送 CA 校验请求。客户端按挑战详情的 `httpFilePath` 末段命名下载文件，原样保存 `httpFileContent`。
+
+**`POST /acme/challenges/{id}/confirm`(B4,CT4)** — 手动 HTTP-01 必须重新预检通过，DNS-01 由用户确认已添加 TXT。通过后请求 CA 校验,挑战 `awaiting_manual→validating`(**202**);终态 `passed`/`failed` 经 SSE。仅 `awaiting_manual` 态可确认,否则 `409 challenge_not_awaiting_manual`。
 
 **`POST /acme/challenges/{id}/retry`(B5,CT7)** — 仅 `failed` 态 → 重新发起验证(必要时重建订单取新挑战:HTTP-01 重放文件 / DNS-01 重新展示 TXT),挑战 `failed→pending`(**202**);非失败态 → `409 challenge_not_retryable`。
 
@@ -109,7 +114,7 @@ interface ChallengeSummary {
   certificateId: string;               // 经 task 关联
   domainId: string;
   domainHostname: string | null;       // 解析展示(域名可能已删 → null)
-  validationMethod: ValidationMethod;  // http_01 | dns_01
+  validationMethod: ValidationMethod;  // http_01 | http_01_manual | dns_01
   status: ChallengeStatus;             // §4.3 挑战状态 6 态
   failedReason: string | null;         // 失败原因摘要(如 challenge_timeout;完整日志在 tasks)
   createdAt: string;

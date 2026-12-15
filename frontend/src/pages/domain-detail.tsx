@@ -16,13 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ValidationFields } from "@/components/domains/validation-fields";
 import {
   Dialog,
   DialogContent,
@@ -45,8 +39,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { absoluteUtc, daysLabel, relativeTime } from "@/lib/time";
 import { toast } from "@/components/ui/sonner";
 
-const NONE = "__none__";
-
 export function DomainDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
@@ -58,13 +50,17 @@ export function DomainDetailPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [remark, setRemark] = useState("");
-  const [validationMethod, setValidationMethod] = useState<string>(NONE);
+  const [validationMethod, setValidationMethod] = useState<ValidationMethod>();
+  const [webrootPath, setWebrootPath] = useState("");
+  const [validationError, setValidationError] = useState("");
 
   useEffect(() => {
     if (data && editOpen) {
       setGroupName(data.groupName ?? "");
       setRemark(data.remark ?? "");
-      setValidationMethod(data.validationMethod ?? NONE);
+      setValidationMethod(data.validationMethod ?? undefined);
+      setWebrootPath(data.webrootPath ?? "");
+      setValidationError("");
     }
   }, [data, editOpen]);
 
@@ -98,18 +94,23 @@ export function DomainDetailPage() {
   const blockedDelete = data.certificateCount > 0;
 
   const onSaveEdit = () => {
+    if (validationMethod === "http_01" && !webrootPath.trim()) {
+      setValidationError("请填写网站根目录");
+      return;
+    }
     update.mutate(
       {
         groupName: groupName.trim() === "" ? null : groupName.trim(),
         remark: remark.trim() === "" ? null : remark.trim(),
-        validationMethod: validationMethod === NONE ? null : (validationMethod as ValidationMethod),
+        validationMethod: validationMethod ?? null,
+        webrootPath: validationMethod === "http_01" ? webrootPath.trim() : undefined,
       },
       {
         onSuccess: () => {
           toast.success("已保存");
           setEditOpen(false);
         },
-        onError: (e) => toast.error(e instanceof ApiError ? e.message : "保存失败"),
+        onError: (e) => setValidationError(e instanceof ApiError ? e.message : "保存失败"),
       },
     );
   };
@@ -188,6 +189,9 @@ export function DomainDetailPage() {
               <dt className="text-xs font-medium text-muted-foreground">验证方式</dt>
               <dd className="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
                 <ValidationMethodBadge method={data.validationMethod} />
+                {data.validationMethod === "http_01" && (
+                  <Mono className="order-last w-full break-all">{data.webrootPath || "请编辑域名并配置网站根目录"}</Mono>
+                )}
                 <Link to="/acme" className="rounded-sm text-xs text-link hover:text-link-hover focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring">前往 ACME 配置</Link>
               </dd>
             </div>
@@ -260,22 +264,14 @@ export function DomainDetailPage() {
                 placeholder="留空以清除分组"
               />
             </div>
-            <div className="space-y-1.5">
-              <Label>验证方式</Label>
-              <Select value={validationMethod} onValueChange={setValidationMethod}>
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>未设置</SelectItem>
-                  <SelectItem value="http_01">HTTP-01(webroot)</SelectItem>
-                  <SelectItem value="dns_01">DNS-01(手动)</SelectItem>
-                </SelectContent>
-              </Select>
-              {data.isWildcard && (
-                <p className="text-xs text-muted-foreground">通配符域名只能使用 DNS-01。</p>
-              )}
-            </div>
+            <ValidationFields
+              method={validationMethod}
+              onMethodChange={(method) => { setValidationMethod(method); setValidationError(""); }}
+              wildcard={data.isWildcard}
+              path={webrootPath}
+              onPathChange={(path) => { setWebrootPath(path); setValidationError(""); }}
+              error={validationError}
+            />
             <div className="space-y-1.5">
               <Label htmlFor="edit-remark">备注</Label>
               <Input

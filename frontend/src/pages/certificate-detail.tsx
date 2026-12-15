@@ -149,6 +149,9 @@ export function CertificateDetailPage() {
     try {
       await api.post(path);
       toast.success(`${label}已发起`);
+      if (data?.issuanceMethod === "acme" && !path.endsWith("/revoke")) {
+        navigate(`/certificates/${id}/challenges`);
+      }
       qc.invalidateQueries({ queryKey: qk.certificate(id) });
       qc.invalidateQueries({ queryKey: qk.certificates });
       qc.invalidateQueries({ queryKey: qk.tasks });

@@ -5,7 +5,7 @@ use super::*;
 use crate::ca;
 use crate::domain::enums::{AcmeAccountStatus, ChallengeStatus, ValidationMethod};
 use crate::persistence::entities::acme_accounts;
-use crate::services::acme as acme_service;
+use crate::services::{acme as acme_service, webroot};
 use instant_acme::{
     AuthorizationStatus, ChallengeStatus as AcmeChallengeStatus, ChallengeType, Identifier,
     NewOrder, Order, OrderStatus, RetryPolicy, RevocationRequest,
@@ -14,8 +14,8 @@ use rustls_pki_types::CertificateDer;
 
 /// acme 签发/续签(同一 order 流程,首签/续签不区分 acme DA5)。issue:T2 issuing→T3 valid;
 /// renew:T12 renewing→valid(刷新同一行 serial/有效期,不新建实体 DC1)。经 instant-acme:建单 →
-/// 每域名取挑战(HTTP-01 放 webroot 文件、通知就绪 CT2;DNS-01 计算 TXT 置 `awaiting_manual` CT3
-/// **挂起等待手动**)→ 全部就绪则 finalize 取证;任一域名 DNS-01 挂起则 `ExecOutcome::Suspended`
+/// 每域名取挑战(HTTP-01 自动放文件或等待手动上传;DNS-01 计算 TXT 置 `awaiting_manual` CT3
+/// **挂起等待手动**)→ 全部就绪则 finalize 取证;任一域名手动验证挂起则 `ExecOutcome::Suspended`
 /// (任务让出 worker,confirm 续推)。任一失败整体失败交回 issue_failed/renewal_failed(§3.4)。
 pub(super) async fn run_acme_issue_or_renew(
     ctx: &CoreContext,
@@ -55,11 +55,18 @@ pub(super) async fn run_acme_issue_or_renew(
     .await?;
 
     // SAN 域名(需 id/hostname/验证方式;HTTP-01 与 DNS-01 均支持)
-    let san = acme_san_domains(db, &cert.id).await?;
+    let mut san = acme_san_domains(db, &cert.id).await?;
     if san.is_empty() {
         return Err(CoreError::internal("证书无关联域名(SAN 为空),无法签发"));
     }
-    for d in &san {
+    for d in &mut san {
+        d.validation_method = webroot::effective(ctx, d.validation_method);
+        if d.validation_method == Some(ValidationMethod::Http01) {
+            webroot::resolve(ctx, &d.id).await.map_err(|mut e| {
+                e.message = format!("域名 {}，{}", d.hostname, e.message);
+                e
+            })?;
+        }
         if d.validation_method.is_none() {
             return Err(CoreError::new(
                 ErrorCode::DomainValidationMethodRequired,
@@ -141,7 +148,7 @@ pub(super) async fn run_acme_issue_or_renew(
                     )
                     .await?;
                 }
-                Some(ValidationMethod::Http01) => {
+                Some(method @ (ValidationMethod::Http01 | ValidationMethod::Http01Manual)) => {
                     let Some(mut challenge) = authz.challenge(ChallengeType::Http01) else {
                         return Err(CoreError::internal(format!(
                             "域名 {identifier} 无 HTTP-01 挑战"
@@ -151,16 +158,18 @@ pub(super) async fn run_acme_issue_or_renew(
                     let key_auth = challenge.key_authorization().as_str().to_string();
                     let needs_ready = matches!(challenge.status, AcmeChallengeStatus::Pending);
 
-                    // 放验证文件(always-valid 下可达性不重要,仍走流程);清理由 finalize 依 token 重算路径。
-                    let webroot = resolve_webroot(ctx, db, &domain.id).await?;
-                    write_challenge_file(&webroot, &token, &key_auth).await?;
+                    crate::services::http_precheck::validate_token(&token)?;
+                    if method == ValidationMethod::Http01 {
+                        let webroot = webroot::resolve(ctx, &domain.id).await?;
+                        write_challenge_file(&webroot, &token, &key_auth).await?;
+                    }
                     let url_path = format!("/.well-known/acme-challenge/{token}");
 
                     let challenge_id = insert_challenge(
                         ctx,
                         &task.id,
                         &domain.id,
-                        ValidationMethod::Http01,
+                        method,
                         ChallengeFields {
                             http_file_path: Some(url_path),
                             http_file_content: Some(key_auth),
@@ -169,6 +178,26 @@ pub(super) async fn run_acme_issue_or_renew(
                         },
                     )
                     .await?;
+                    if method == ValidationMethod::Http01Manual {
+                        update_challenge_status(
+                            ctx,
+                            &challenge_id,
+                            &task.id,
+                            &domain.id,
+                            ChallengeStatus::AwaitingManual,
+                            None,
+                        )
+                        .await?;
+                        log(
+                            ctx,
+                            &task.id,
+                            "info",
+                            &format!("域名 {identifier} 等待上传 HTTP-01 验证文件并预检"),
+                        )
+                        .await?;
+                        any_awaiting = true;
+                        continue;
+                    }
                     log(
                         ctx,
                         &task.id,
@@ -247,20 +276,40 @@ pub(super) async fn run_acme_issue_or_renew(
         }
     }
 
-    // 任一域名 DNS-01 挂起 → 整体挂起(任务让出 worker,confirm 续推 finalize)。
+    // 任一域名手动验证挂起 → 整体挂起(任务让出 worker,confirm 续推 finalize)。
     if any_awaiting {
         return Ok(ExecOutcome::Suspended);
     }
 
-    // 全部就绪(纯 HTTP-01)→ 轮询 + finalize + 取证 + 落证书(finalize 内含失败时挑战置 failed)。
+    // 全部就绪(纯 HTTP-01)→ 轮询 + finalize + 取证 + 落证书(失败由调用方统一处理)。
     let summary = finalize_acme_order(ctx, task, cert, &mut order).await?;
     Ok(ExecOutcome::Done(summary))
+}
+
+/// 订单可能只有 Invalid，具体 problem 存在各授权的 challenge.error 中。
+pub(super) async fn order_failure(order: &mut Order, fallback: &str) -> CoreError {
+    let mut reasons = Vec::new();
+    if let Some(error) = &order.state().error {
+        reasons.push(error.to_string());
+    }
+    let mut authorizations = order.authorizations();
+    while let Some(result) = authorizations.next().await {
+        let Ok(auth) = result else { continue };
+        for error in auth.challenges.iter().filter_map(|ch| ch.error.as_ref()) {
+            reasons.push(format!("{}：{error}", auth.identifier()));
+        }
+    }
+    if reasons.is_empty() {
+        CoreError::internal(fallback)
+    } else {
+        CoreError::internal(format!("CA 验证失败，{}", reasons.join("；")))
+    }
 }
 
 /// 驱动一个已就绪(全部挑战已通知 CA)的 ACME 订单到取证并落证书(issue/renew 共用,confirm 续推亦用)。
 ///
 /// 轮询订单至 ready → 全部挑战置 passed(CT5)→ finalize(自动生成叶子密钥+CSR)→ 取证(链 PEM)→
-/// 清理 HTTP-01 验证文件 → 落材料 + 刷新证书行至 valid(renew 清旧文件材料,DC1)。失败时把本任务
+/// 清理 HTTP-01 验证文件 → 落材料 + 刷新证书行至 valid(renew 清旧文件材料,DC1)。失败时由调用方把本任务
 /// 全部挑战置 failed(CT6)并回传 Err(上层驱动证书失败态)。返回任务结果摘要。
 pub(super) async fn finalize_acme_order(
     ctx: &CoreContext,
@@ -272,19 +321,18 @@ pub(super) async fn finalize_acme_order(
     let poll = RetryPolicy::default();
 
     // 轮询订单至 ready(Pebble always-valid 下快速通过)
-    let ready = match order.poll_ready(&poll).await {
-        Ok(status) => status,
-        Err(e) => {
-            let err = acme_service::map_acme_err(e);
-            fail_task_challenges(ctx, &task.id, "订单验证失败").await;
-            return Err(err);
+    match order.poll_ready(&poll).await {
+        Ok(OrderStatus::Ready) => {}
+        Ok(status) => {
+            return Err(order_failure(order, &format!("订单验证未通过（{status:?}）")).await)
         }
-    };
-    if ready != OrderStatus::Ready {
-        fail_task_challenges(ctx, &task.id, "挑战未通过").await;
-        return Err(CoreError::internal(format!(
-            "订单验证未通过(状态 {ready:?})"
-        )));
+        Err(err) => {
+            let failure = acme_service::map_acme_err(err);
+            if order.state().status == OrderStatus::Invalid {
+                return Err(order_failure(order, &failure.message).await);
+            }
+            return Err(failure);
+        }
     }
 
     // 全部域名验证通过(CT5,passed)
@@ -303,26 +351,15 @@ pub(super) async fn finalize_acme_order(
     log(ctx, &task.id, "info", "全部域名验证通过").await?;
 
     // finalize(返回叶子私钥 PEM)→ 取证(链 PEM:叶子+中间)
-    let leaf_key_pem = match order.finalize().await {
-        Ok(k) => k,
-        Err(e) => {
-            let err = acme_service::map_acme_err(e);
-            fail_task_challenges(ctx, &task.id, "取证失败").await;
-            return Err(err);
-        }
-    };
-    let chain_pem = match order.poll_certificate(&poll).await {
-        Ok(c) => c,
-        Err(e) => {
-            let err = acme_service::map_acme_err(e);
-            fail_task_challenges(ctx, &task.id, "取证失败").await;
-            return Err(err);
-        }
-    };
+    let leaf_key_pem = order.finalize().await.map_err(acme_service::map_acme_err)?;
+    let chain_pem = order
+        .poll_certificate(&poll)
+        .await
+        .map_err(acme_service::map_acme_err)?;
     log(ctx, &task.id, "info", "已从 CA 取得证书").await?;
 
     // 清理 HTTP-01 验证文件(成功/失败均清理,flows §4.2 步骤4;依 token 重算路径)
-    cleanup_http_challenge_files(ctx, db, &ch_rows).await;
+    cleanup_http_challenge_files(ctx, &ch_rows).await;
 
     // 解析叶子标识/有效期(链首块为叶子)
     let meta = ca::parse_leaf_metadata(&chain_pem)?;

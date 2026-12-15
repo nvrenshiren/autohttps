@@ -164,7 +164,7 @@
   }
 }
 
-/* The native frame and compact navigation share one row at 800 × 600. */
+/* Native title bar and desktop selection rules. */
 .desktop * { user-select: none; }
 .desktop :is(input, textarea, [contenteditable]:not([contenteditable="false"]), [contenteditable] *),
 .desktop :is(pre, pre *, code, .font-mono, [role="alert"], [role="alert"] *):not(button, button *) {
@@ -183,28 +183,10 @@
 .window-controls button:hover { background-color: var(--secondary); }
 .window-controls button:last-child:hover { color: var(--destructive-foreground); background-color: var(--destructive-solid); }
 
-.compact-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding-inline: 10px;
-  font-size: 14px;
-  font-weight: 500;
-  border-radius: var(--radius-md);
-  color: var(--muted-foreground);
-}
-.compact-link:hover { background: var(--secondary); }
-.compact-link[aria-current="page"] { color: var(--primary); background: var(--accent); }
-.compact-link:focus-visible, .window-controls button:focus-visible {
+.window-controls button:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-@media (width >= 768px) and (width < 1160px) {
-  .desktop .wide-navigation { display: none; }
-  .desktop .compact-navigation { display: flex; }
-}
-
 .page-in {
   animation: page-in 240ms cubic-bezier(0.2, 0, 0, 1) both;
 }

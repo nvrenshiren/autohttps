@@ -459,3 +459,161 @@ async fn boot_sweep_keeps_sync_password_secret() {
         "口令密文必须保留"
     );
 }
+
+#[tokio::test]
+async fn manual_http_waits_across_restart_and_stops_on_cancel() {
+    use autohttps_core::enums::{ChallengeStatus, ValidationMethod};
+    use autohttps_core::persistence::entities::{certificate_domains, challenges};
+    use autohttps_core::services::acme;
+
+    let (ctx, _dir) = test_ctx().await;
+    let cert_id = insert_cert(&ctx.db, CertificateStatus::Issuing, false).await;
+    let domain_id = insert_domain(&ctx.db, "manual.example.test").await;
+    let task_id = insert_task(&ctx.db, &cert_id, TaskType::Issue, TaskStatus::Running).await;
+    certificate_domains::ActiveModel {
+        certificate_id: Set(cert_id),
+        domain_id: Set(domain_id.clone()),
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let now = autohttps_core::util::now_rfc3339();
+    let row = challenges::ActiveModel {
+        id: Set(autohttps_core::util::new_id()),
+        task_id: Set(task_id.clone()),
+        domain_id: Set(domain_id),
+        validation_method: Set(ValidationMethod::Http01Manual),
+        status: Set(ChallengeStatus::AwaitingManual),
+        http_file_path: Set(Some("/.well-known/acme-challenge/token".into())),
+        http_file_content: Set(Some("token.key".into())),
+        authorization_url: Set(Some("https://example.test/order/1".into())),
+        created_at: Set(now.clone()),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    assert_eq!(boot::recover_tasks(&ctx).await.unwrap(), 0);
+    let resumed = acme::challenge_get(&ctx, &row.id).await.unwrap().challenge;
+    assert_eq!(resumed.status, ChallengeStatus::AwaitingManual);
+    assert_eq!(resumed.http_file_content, row.http_file_content);
+    task_svc::cancel_task(&ctx, &task_id).await.unwrap();
+    let cancelled = acme::challenge_get(&ctx, &row.id).await.unwrap().challenge;
+    assert_eq!(cancelled.status, ChallengeStatus::Cancelled);
+    assert!(acme::http_precheck(&ctx, &row.id).await.is_err());
+    assert!(acme::confirm_challenge(&ctx, &row.id).await.is_err());
+}
+
+#[tokio::test]
+async fn manual_http_rejects_wildcard_on_create_and_update() {
+    use autohttps_core::enums::ValidationMethod;
+    use autohttps_core::services::domains::{create, update, CreateDomainInput, UpdateDomainInput};
+    let (ctx, _dir) = test_ctx().await;
+    let mut input = CreateDomainInput {
+        webroot_path: None,
+        hostname: "*.example.test".into(),
+        validation_method: Some(ValidationMethod::Http01Manual),
+        group_name: None,
+        remark: None,
+    };
+    assert!(create(&ctx, input).await.is_err());
+    input = CreateDomainInput {
+        webroot_path: None,
+        hostname: "*.example.test".into(),
+        validation_method: Some(ValidationMethod::Dns01),
+        group_name: None,
+        remark: None,
+    };
+    let wildcard = create(&ctx, input).await.unwrap().row.domain;
+    assert!(update(
+        &ctx,
+        &wildcard.id,
+        UpdateDomainInput {
+            validation_method: Some(Some(ValidationMethod::Http01Manual)),
+            ..Default::default()
+        }
+    )
+    .await
+    .is_err());
+}
+
+#[tokio::test]
+async fn server_requires_existing_webroot_and_desktop_treats_it_as_manual() {
+    use autohttps_core::enums::{RunMode, ValidationMethod};
+    use autohttps_core::services::{acme, domains as service};
+    let (server, directory) = test_ctx().await;
+    let root = directory.path().to_string_lossy().into_owned();
+    let missing = directory.path().join("missing");
+    let file = directory.path().join("index.html");
+    tokio::fs::write(&file, b"test").await.unwrap();
+    let input = |webroot_path| service::CreateDomainInput {
+        hostname: "web.example.test".into(),
+        group_name: None,
+        remark: None,
+        validation_method: Some(ValidationMethod::Http01),
+        webroot_path,
+    };
+    for path in [
+        None,
+        Some(" ".into()),
+        Some("relative".into()),
+        Some(file.display().to_string()),
+        Some(missing.display().to_string()),
+    ] {
+        assert!(service::create(&server, input(path)).await.is_err());
+    }
+    assert!(!missing.exists());
+    assert_eq!(
+        domains::Entity::find().all(&server.db).await.unwrap().len(),
+        0
+    );
+    let saved = service::create(&server, input(Some(root.clone())))
+        .await
+        .unwrap();
+    let id = saved.row.domain.id;
+    assert_eq!(saved.webroot_path.as_ref(), Some(&root));
+    assert!(acme::http01_put(&server, &id, "invalid".into())
+        .await
+        .is_err());
+    assert!(service::update(
+        &server,
+        &id,
+        service::UpdateDomainInput {
+            group_name: Some(Some("invalid change".into())),
+            webroot_path: Some("invalid".into()),
+            ..Default::default()
+        }
+    )
+    .await
+    .is_err());
+    let original = service::get(&server, &id).await.unwrap();
+    assert!(original.row.domain.group_name.is_none());
+    assert_eq!(original.webroot_path.as_ref(), Some(&root));
+
+    let mut desktop = server.clone();
+    desktop.run_mode = RunMode::Desktop;
+    let detail = service::get(&desktop, &id).await.unwrap();
+    assert_eq!(
+        detail.row.domain.validation_method,
+        Some(ValidationMethod::Http01Manual)
+    );
+    assert!(detail.webroot_path.is_none());
+    let list = service::list(&desktop, Default::default()).await.unwrap();
+    assert_eq!(
+        list.items[0].domain.validation_method,
+        Some(ValidationMethod::Http01Manual)
+    );
+    assert!(acme::http01_get(&desktop, &id).await.is_err());
+    assert!(acme::http01_put(&desktop, &id, root).await.is_err());
+    assert_eq!(
+        service::get(&server, &id)
+            .await
+            .unwrap()
+            .row
+            .domain
+            .validation_method,
+        Some(ValidationMethod::Http01)
+    );
+    assert!(!directory.path().join("acme-webroot").exists());
+}

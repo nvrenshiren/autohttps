@@ -10,10 +10,12 @@ pub mod context;
 pub mod dashboard;
 pub mod domains;
 pub mod executor;
+mod http_precheck;
 pub mod local_ca;
 pub mod pagination;
 pub mod settings;
 pub mod sync;
 pub mod tasks;
+mod webroot;
 
 pub use context::CoreContext;

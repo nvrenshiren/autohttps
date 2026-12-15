@@ -21,6 +21,7 @@ import type {
   CreateDomainRequest,
   CreateRootCaRequest,
   DashboardOverview,
+  DnsPrecheckResult,
   DomainDetail,
   DomainSummary,
   ImportRootCaRequest,
@@ -487,20 +488,34 @@ export function useChallenges(certificateId: string) {
     queryFn: () =>
       api.get<Page<ChallengeSummary>>(
         "/acme/challenges" +
-          qs({ certificateId, pageSize: 100, sort: "createdAt", order: "asc" }),
+          qs({ certificateId, pageSize: 100, sort: "createdAt", order: "desc" }),
       ),
     enabled: !!certificateId,
     refetchInterval: useFallbackInterval(),
   });
 }
 
-/** 挑战详情(DNS-01 取 TXT 名/值供复制)。仅按需(DNS-01)拉取,HTTP-01 摘要即够。 */
+/** 手动挑战按需获取 TXT 或 HTTP-01 验证文件。 */
 export function useChallenge(id: string, enabled = true) {
   return useQuery({
     queryKey: qk.challenge(id),
     queryFn: () => api.get<ChallengeDetail>(`/acme/challenges/${id}`),
     enabled: enabled && !!id,
     refetchInterval: useFallbackInterval(),
+  });
+}
+
+export function useDnsPrecheck() {
+  return useMutation({
+    mutationFn: (id: string) => api.get<DnsPrecheckResult>(`/acme/challenges/${id}/dns-precheck`),
+    retry: false,
+  });
+}
+
+export function useHttpPrecheck() {
+  return useMutation({
+    mutationFn: (id: string) => api.post<void>(`/acme/challenges/${id}/http-precheck`),
+    retry: false,
   });
 }
 

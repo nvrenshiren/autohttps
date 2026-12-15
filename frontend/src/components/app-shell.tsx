@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { WindowControls } from "@/components/window-controls";
 import { Link, NavLink, useLocation } from "react-router";
 import {
-  ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen,
   Ellipsis,
   Globe,
   KeyRound,
@@ -43,107 +45,56 @@ function NotificationDot({ count }: { count: number }) {
   );
 }
 
-function RouteItem({ to, children, end = false }: { to: string; children: React.ReactNode; end?: boolean }) {
+const groups = [
+  [
+    { to: "/", label: "概览", icon: LayoutDashboard },
+    { to: "/certificates/issue", label: "发起签发", icon: KeyRound },
+  ],
+  [
+    { to: "/domains", label: "域名管理", icon: Globe },
+    { to: "/certificates", label: "证书管理", icon: ShieldCheck },
+    { to: "/tasks", label: "执行记录", icon: ListChecks },
+  ],
+  [
+    { to: "/acme", label: "ACME 账户", icon: KeyRound },
+    { to: "/local-ca", label: "本地根 CA", icon: Landmark },
+  ],
+  [{ to: "/settings", label: "系统设置", icon: SettingsIcon }],
+];
+
+function SideNavigation({ pathname, pendingCount, collapsed }: {
+  pathname: string; pendingCount: number; collapsed: boolean;
+}) {
   return (
-    <DropdownMenuItem asChild>
-      <NavLink to={to} end={end} className="flex min-h-10 items-center gap-2.5">
-        {children}
-      </NavLink>
-    </DropdownMenuItem>
-  );
-}
-
-function TopNavigation({ pathname, pendingCount }: { pathname: string; pendingCount: number }) {
-  const issueActive = pathname.includes("/issue") || pathname.includes("/challenges");
-  const assetActive = pathname.startsWith("/domains") || (pathname.startsWith("/certificates") && !issueActive);
-  const sourceActive = pathname.startsWith("/acme") || pathname.startsWith("/local-ca");
-
-  const linkClass = ({ isActive }: { isActive: boolean }) =>
-    cn(
-      "inline-flex min-h-9 items-center gap-2 rounded-md px-2.5 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-      isActive ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-    );
-
-  return (
-    <nav aria-label="主导航" className="wide-navigation hidden min-w-0 shrink-0 items-center gap-1 lg:flex">
-      <NavLink to="/" end aria-label={pendingCount > 0 ? `概览，有 ${pendingCount} 项待处理` : "概览"} className={linkClass}>
-        <LayoutDashboard aria-hidden="true" className="size-4" />
-        <span>概览</span>
-        <NotificationDot count={pendingCount} />
-      </NavLink>
-
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button type="button" className={cn(linkClass({ isActive: assetActive }), "group")}>
-            <ShieldCheck aria-hidden="true" className="size-4" />
-            <span>资产</span>
-            <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-48">
-          <RouteItem to="/domains"><Globe aria-hidden="true" className="size-4 text-muted-foreground" />域名</RouteItem>
-          <RouteItem to="/certificates"><ShieldCheck aria-hidden="true" className="size-4 text-muted-foreground" />证书</RouteItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <Link to="/certificates/issue" aria-current={issueActive ? "page" : undefined} className={linkClass({ isActive: issueActive })}>
-        <KeyRound aria-hidden="true" className="size-4" />
-        <span>发起签发</span>
-      </Link>
-
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button type="button" className={cn(linkClass({ isActive: sourceActive }), "group")}>
-            <Landmark aria-hidden="true" className="size-4" />
-            <span>签发来源</span>
-            <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-52">
-          <RouteItem to="/acme"><KeyRound aria-hidden="true" className="size-4 text-muted-foreground" />ACME 账户</RouteItem>
-          <RouteItem to="/local-ca"><Landmark aria-hidden="true" className="size-4 text-muted-foreground" />本地根 CA</RouteItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <NavLink to="/tasks" className={linkClass}>
-        <ListChecks aria-hidden="true" className="size-4" />
-        <span>执行记录</span>
-      </NavLink>
-      <NavLink to="/settings" className={linkClass}>
-        <SettingsIcon aria-hidden="true" className="size-4" />
-        <span>系统</span>
-      </NavLink>
+    <nav id="sidebar" aria-label="主导航" className={cn(
+      "hidden shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-background px-2 py-2 md:flex lg:px-3",
+      collapsed ? "w-16" : "w-40 lg:w-48 xl:w-52",
+    )}>
+      {groups.map((group, index) => (
+        <div key={group[0].to} className={cn(
+          "space-y-1 py-2 lg:py-3",
+          index > 0 && "border-t border-border",
+          index === groups.length - 1 && "mt-auto",
+        )}>
+          {group.map(({ to, label, icon: Icon }) => {
+            const active = pathname === to || (to !== "/" && pathname.startsWith(to + "/") && pathname !== "/certificates/issue");
+            return (
+              <Link key={to} to={to} title={label} aria-current={active ? "page" : undefined}
+                aria-label={to === "/" && pendingCount ? `概览，有 ${pendingCount} 项待处理` : label}
+                className={cn(
+                  "relative flex h-10 items-center gap-3 rounded-md text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                  collapsed ? "justify-center" : "px-3",
+                  active ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}>
+                <Icon aria-hidden="true" className="size-[17px] shrink-0" />
+                {!collapsed && <span className="flex-1">{label}</span>}
+                {to === "/" && <span className={collapsed ? "absolute -right-1 -top-1" : ""}><NotificationDot count={pendingCount} /></span>}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
     </nav>
-  );
-}
-
-function CompactNavigation({ pendingCount }: { pendingCount: number }) {
-  return (
-    <div className="compact-navigation hidden shrink-0 items-center gap-1 md:flex lg:hidden">
-      <NavLink to="/" end className="compact-link">概览<NotificationDot count={pendingCount} /></NavLink>
-      <NavLink to="/certificates" end className="compact-link">证书</NavLink>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button type="button" aria-label="打开主导航" className="inline-flex min-h-9 items-center gap-2 rounded-md px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
-            <Ellipsis aria-hidden="true" className="size-4" />
-            <span>导航</span>
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-56">
-          <RouteItem to="/" end><LayoutDashboard aria-hidden="true" />概览<NotificationDot count={pendingCount} /></RouteItem>
-          <DropdownMenuSeparator />
-          <RouteItem to="/domains"><Globe aria-hidden="true" className="text-muted-foreground" />域名</RouteItem>
-          <RouteItem to="/certificates"><ShieldCheck aria-hidden="true" className="text-muted-foreground" />证书</RouteItem>
-          <RouteItem to="/certificates/issue"><KeyRound aria-hidden="true" className="text-muted-foreground" />发起签发</RouteItem>
-          <DropdownMenuSeparator />
-          <RouteItem to="/acme"><KeyRound aria-hidden="true" className="text-muted-foreground" />ACME 账户</RouteItem>
-          <RouteItem to="/local-ca"><Landmark aria-hidden="true" className="text-muted-foreground" />本地根 CA</RouteItem>
-          <DropdownMenuSeparator />
-          <RouteItem to="/tasks"><ListChecks aria-hidden="true" className="text-muted-foreground" />执行记录</RouteItem>
-          <RouteItem to="/settings"><SettingsIcon aria-hidden="true" className="text-muted-foreground" />系统设置与备份</RouteItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
   );
 }
 
@@ -197,6 +148,8 @@ function MobileNavigation({ pathname, pendingCount }: { pathname: string; pendin
 export function AppShell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const desktop = isTauri();
+  const [collapsed, setCollapsed] = useState(false);
+  const toggleLabel = collapsed ? "展开侧栏" : "收起侧栏";
   const dashboard = useDashboard();
   const appInfo = useAppInfo();
   const connected = useUiStore((state) => state.sseConnected);
@@ -218,10 +171,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </span>
         </NavLink>
 
-        <div className="hidden h-6 w-px bg-border md:block" aria-hidden="true" />
-        <TopNavigation pathname={location.pathname} pendingCount={pendingCount} />
-        <CompactNavigation pendingCount={pendingCount} />
-
+        <button type="button" title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed} aria-controls="sidebar"
+          onClick={() => setCollapsed((value) => !value)}
+          className="hidden size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-ring md:grid">
+          {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+        </button>
         <div data-tauri-drag-region={desktop ? "" : undefined} className="flex-1 self-stretch" />
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           <div role="status" title={runModeLabel} aria-live="polite" className="inline-flex h-8 items-center gap-2 text-xs text-muted-foreground">
@@ -237,11 +191,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {desktop && <WindowControls />}
       </header>
 
-      <main id="main-content" tabIndex={-1} className="app-canvas bg-sidebar relative isolate min-h-0 flex-1 overflow-auto overscroll-contain pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
-        <div key={location.pathname} className="page-in min-h-full">
-          {children}
-        </div>
-      </main>
+      <div className="flex min-h-0 flex-1">
+        <SideNavigation pathname={location.pathname} pendingCount={pendingCount} collapsed={collapsed} />
+        <main id="main-content" tabIndex={-1} className="app-canvas bg-sidebar relative isolate min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
+          <div key={location.pathname} className="page-in min-h-full">
+            {children}
+          </div>
+        </main>
+      </div>
       <MobileNavigation pathname={location.pathname} pendingCount={pendingCount} />
       <div className="sr-only" aria-live="polite">{pendingCount > 0 ? `有 ${pendingCount} 项证书待处理` : "没有待处理证书"}</div>
     </div>

@@ -20,6 +20,7 @@ pub struct IssueCertificateRequest {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateDomainRequest {
+    pub webroot_path: Option<String>,
     pub hostname: String,
     #[serde(default)]
     pub group_name: Option<String>,
@@ -32,6 +33,7 @@ pub struct CreateDomainRequest {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateDomainRequest {
+    pub webroot_path: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
     pub group_name: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
