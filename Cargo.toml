@@ -54,6 +54,17 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 autohttps-core = { path = "crates/core" }
 autohttps-api = { path = "crates/api" }
 
+# Keep application symbols for debugging without incremental object caches.
 [profile.dev]
-# Faster incremental link on Windows; keep debug info lean for milestone-1 iteration.
-debug = 1
+debug = 2
+incremental = false
+
+[profile.dev.package."*"]
+debug = 0
+
+# Tests inherit the dev profile and reuse the same dependency artifacts.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true

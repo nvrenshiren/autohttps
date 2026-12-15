@@ -1,3 +1,5 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { WindowControls } from "@/components/window-controls";
 import { Link, NavLink, useLocation } from "react-router";
 import {
   ChevronDown,
@@ -23,14 +25,19 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-function BrandMark({ className }: { className?: string }) {
-  return <img src="/icon.svg" alt="" aria-hidden="true" className={cn("size-8 shrink-0", className)} />;
+function BrandMark() {
+  const theme = useUiStore((state) => state.theme);
+  return (
+    <span aria-hidden="true" className="relative block h-[21px] w-[42px] shrink-0 overflow-hidden">
+      <img src={theme === "dark" ? "/cohesion-logo-white.png" : "/cohesion-logo-color.png"} alt="" draggable={false} className="absolute -top-[93.4%] left-0 w-[160%] max-w-none" />
+    </span>
+  );
 }
 
 function NotificationDot({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className="absolute -right-2 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-notification px-1 text-[10px] font-semibold leading-none text-notification-foreground ring-2 ring-background">
+    <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger-muted px-1 text-[11px] font-semibold tabular-nums leading-none text-danger-muted-foreground">
       {count > 99 ? "99+" : count}
     </span>
   );
@@ -58,10 +65,11 @@ function TopNavigation({ pathname, pendingCount }: { pathname: string; pendingCo
     );
 
   return (
-    <nav aria-label="主导航" className="hidden min-w-0 items-center gap-1 lg:flex">
+    <nav aria-label="主导航" className="wide-navigation hidden min-w-0 shrink-0 items-center gap-1 lg:flex">
       <NavLink to="/" end aria-label={pendingCount > 0 ? `概览，有 ${pendingCount} 项待处理` : "概览"} className={linkClass}>
-        <span className="relative"><LayoutDashboard aria-hidden="true" className="size-4" /><NotificationDot count={pendingCount} /></span>
+        <LayoutDashboard aria-hidden="true" className="size-4" />
         <span>概览</span>
+        <NotificationDot count={pendingCount} />
       </NavLink>
 
       <DropdownMenu>
@@ -111,7 +119,9 @@ function TopNavigation({ pathname, pendingCount }: { pathname: string; pendingCo
 
 function CompactNavigation({ pendingCount }: { pendingCount: number }) {
   return (
-    <div className="hidden items-center md:flex lg:hidden">
+    <div className="compact-navigation hidden shrink-0 items-center gap-1 md:flex lg:hidden">
+      <NavLink to="/" end className="compact-link">概览<NotificationDot count={pendingCount} /></NavLink>
+      <NavLink to="/certificates" end className="compact-link">证书</NavLink>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" aria-label="打开主导航" className="inline-flex min-h-9 items-center gap-2 rounded-md px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
@@ -120,7 +130,7 @@ function CompactNavigation({ pendingCount }: { pendingCount: number }) {
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-56">
-          <RouteItem to="/" end><span className="relative"><LayoutDashboard aria-hidden="true" /><NotificationDot count={pendingCount} /></span>概览</RouteItem>
+          <RouteItem to="/" end><LayoutDashboard aria-hidden="true" />概览<NotificationDot count={pendingCount} /></RouteItem>
           <DropdownMenuSeparator />
           <RouteItem to="/domains"><Globe aria-hidden="true" className="text-muted-foreground" />域名</RouteItem>
           <RouteItem to="/certificates"><ShieldCheck aria-hidden="true" className="text-muted-foreground" />证书</RouteItem>
@@ -175,7 +185,7 @@ function MobileNavigation({ pathname, pendingCount }: { pathname: string; pendin
 
   return (
     <nav aria-label="移动端导航" className="fixed inset-x-0 bottom-0 z-30 flex min-h-16 items-center gap-1 border-t border-border bg-background/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur-sm md:hidden">
-      <Link to="/" aria-current={pathname === "/" ? "page" : undefined} aria-label={pendingCount > 0 ? `概览，有 ${pendingCount} 项待处理` : "概览"} className={itemClass(pathname === "/")}><span className="relative"><LayoutDashboard aria-hidden="true" className="size-[18px]" /><NotificationDot count={pendingCount} /></span><span>概览</span></Link>
+      <Link to="/" aria-current={pathname === "/" ? "page" : undefined} aria-label={pendingCount > 0 ? `概览，有 ${pendingCount} 项待处理` : "概览"} className={itemClass(pathname === "/")}><LayoutDashboard aria-hidden="true" className="size-[18px]" /><span className="inline-flex items-center gap-0.5">概览<NotificationDot count={pendingCount} /></span></Link>
       <Link to="/domains" aria-current={pathname.startsWith("/domains") ? "page" : undefined} aria-label="域名" className={itemClass(pathname.startsWith("/domains"))}><Globe aria-hidden="true" className="size-[18px]" /><span>域名</span></Link>
       <Link to="/certificates" aria-current={certificateActive ? "page" : undefined} aria-label="证书" className={itemClass(certificateActive)}><ShieldCheck aria-hidden="true" className="size-[18px]" /><span>证书</span></Link>
       <Link to="/tasks" aria-current={pathname.startsWith("/tasks") ? "page" : undefined} aria-label="执行记录" className={itemClass(pathname.startsWith("/tasks"))}><ListChecks aria-hidden="true" className="size-[18px]" /><span>记录</span></Link>
@@ -186,6 +196,7 @@ function MobileNavigation({ pathname, pendingCount }: { pathname: string; pendin
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
+  const desktop = isTauri();
   const dashboard = useDashboard();
   const appInfo = useAppInfo();
   const connected = useUiStore((state) => state.sseConnected);
@@ -198,32 +209,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         跳到主要内容
       </a>
 
-      <header className="app-topbar relative z-20 flex min-h-14 shrink-0 items-center gap-3 border-b border-border bg-background px-3 sm:px-5 lg:px-7">
-        <span aria-hidden="true" className="absolute inset-x-0 top-0 h-px brand-gradient opacity-80" />
-        <NavLink to="/" aria-label="autohttps 概览" className="flex shrink-0 items-center gap-2 rounded-sm focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2">
+      <header data-tauri-drag-region={desktop ? "" : undefined} className="app-topbar relative z-20 flex min-h-14 shrink-0 items-center gap-3 border-b border-border bg-background px-3 sm:px-5 lg:px-7">
+        <NavLink to="/" aria-label="逐科 / whzhuke · autohttps 概览" className="flex shrink-0 items-center gap-2 rounded-sm focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2">
           <BrandMark />
-          <span className="hidden font-semibold tracking-tight sm:inline">autohttps</span>
+          <span className="flex flex-col leading-tight">
+            <span className="text-[17px] font-semibold tracking-tight">autohttps</span>
+            <span className="mt-0.5 text-[10px] font-medium text-muted-foreground">逐科 / whzhuke</span>
+          </span>
         </NavLink>
 
         <div className="hidden h-6 w-px bg-border md:block" aria-hidden="true" />
         <TopNavigation pathname={location.pathname} pendingCount={pendingCount} />
         <CompactNavigation pendingCount={pendingCount} />
 
-        <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-          <div role="status" aria-live="polite" className={cn("inline-flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs", connected ? "border-success/25 bg-success-muted/60 text-success-muted-foreground" : "border-info/25 bg-info-muted/60 text-info-muted-foreground")}>
+        <div data-tauri-drag-region={desktop ? "" : undefined} className="flex-1 self-stretch" />
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <div role="status" title={runModeLabel} aria-live="polite" className="inline-flex h-8 items-center gap-2 text-xs text-muted-foreground">
             <span aria-hidden="true" className={cn("size-1.5 rounded-full", connected ? "bg-success" : "bg-info")} />
-            <span className="hidden sm:inline">{connected ? "实时连接" : "连接中"}</span>
+            <span>{connected ? "实时连接" : "连接中"}</span>
           </div>
-          <span className="hidden items-center gap-1.5 text-xs text-muted-foreground lg:inline-flex">
+          <span className="hidden items-center gap-1.5 text-xs text-muted-foreground min-[1080px]:inline-flex">
             <Server aria-hidden="true" className="size-3.5" />{runModeLabel}
           </span>
           <div className="hidden h-5 w-px bg-border lg:block" aria-hidden="true" />
           <ThemeToggle />
         </div>
+        {desktop && <WindowControls />}
       </header>
 
-      <main id="main-content" tabIndex={-1} className="app-canvas relative isolate min-h-0 flex-1 overflow-auto overscroll-contain pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-80 grid-paper opacity-40" />
+      <main id="main-content" tabIndex={-1} className="app-canvas bg-sidebar relative isolate min-h-0 flex-1 overflow-auto overscroll-contain pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
         <div key={location.pathname} className="page-in min-h-full">
           {children}
         </div>

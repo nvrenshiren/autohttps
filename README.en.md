@@ -10,7 +10,7 @@
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind-v4-38BDF8?logo=tailwindcss&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-555)
 
-[中文](README.md) · **English**
+[中文](README.md) · **English** · [Desktop layout and build commands](docs/development/desktop.md)
 
 Make "keep a list of domains and their certificates" effortless — detect on startup, auto-renew before expiry, and surface failures clearly.
 

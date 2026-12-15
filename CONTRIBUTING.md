@@ -1,5 +1,7 @@
 # 贡献指南
 
+[桌面目录、开发命令与编译配置](docs/development/desktop.md)
+
 感谢有兴趣参与 autohttps。本文说明开发环境、提交流程与代码规范。
 
 ## 开发环境

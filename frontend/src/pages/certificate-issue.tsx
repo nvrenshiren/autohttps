@@ -141,29 +141,30 @@ export function CertificateIssuePage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-4xl p-4 sm:p-6 lg:p-8">
+    <div className="mx-auto w-full max-w-[1120px] p-4 sm:p-5 lg:p-8">
       <PageHeader
         title="发起签发"
-        crumbs={[{ label: "证书", to: "/certificates" }, { label: "发起签发" }]}
+        crumbs={[{ label: "证书", to: "/certificates" }]}
       />
 
-      <form onSubmit={onSubmit} className="space-y-5">
+      <form onSubmit={onSubmit} className="grid items-start gap-4 md:grid-cols-2">
         {/* 选择域名 */}
         <Card className="gap-0 overflow-hidden py-0">
-          <CardHeader className="flex-col items-stretch justify-between gap-3 border-b border-border py-4 md:flex-row md:items-center">
+          <CardHeader className="gap-3 border-b border-border px-4 pt-4 [.border-b]:pb-4">
             <CardTitle className="text-sm">
-              选择域名(SAN)
+              选择域名（SAN）
               {selected.size > 0 && (
                 <span className="ml-2 font-normal text-muted-foreground">
                   已选 {selected.size} 个
                 </span>
               )}
             </CardTitle>
-            <div className="relative w-full md:w-48">
+            <div className="relative w-full">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label="搜索可签发域名"
-                placeholder="搜索域名…"
+                disabled={domains.length === 0}
+                placeholder="搜索域名"
                 className="h-11 pl-8 md:h-9"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -201,7 +202,7 @@ export function CertificateIssuePage() {
                 没有匹配「{search}」的域名。
               </div>
             ) : (
-              <div className="max-h-56 space-y-1 overflow-auto">
+              <div className="max-h-56 space-y-1 overflow-auto p-1.5 md:max-h-72">
                 {filteredDomains.map((d) => {
                   const isSel = selected.has(d.id);
                   return (
@@ -225,7 +226,7 @@ export function CertificateIssuePage() {
                       >
                         {isSel && <Check aria-hidden="true" className="size-3" />}
                       </span>
-                      <Mono className="min-w-0 flex-1 truncate">{d.hostname}</Mono>
+                      <Mono className="min-w-0 flex-1 [overflow-wrap:anywhere]">{d.hostname}</Mono>
                       {d.isWildcard && <WildcardBadge />}
                     </button>
                   );
@@ -239,12 +240,12 @@ export function CertificateIssuePage() {
         </Card>
 
         {/* 签发方式 */}
-        <Card>
-          <CardHeader>
+        <Card className="min-w-0 gap-3 py-4">
+          <CardHeader className="px-4">
             <CardTitle className="text-sm">签发方式</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4 pb-6">
-            <div role="group" aria-label="签发方式" className="inline-flex rounded-lg border border-border bg-muted/40 p-1">
+          <CardContent className="space-y-4 px-4">
+            <div role="group" aria-label="签发方式" className="grid grid-cols-2 rounded-lg bg-secondary p-1">
               {(
                 [
                   { m: "self_signed" as const, label: "自签根 CA", Icon: Landmark },
@@ -260,9 +261,9 @@ export function CertificateIssuePage() {
                   }}
                   aria-pressed={method === m}
                   className={cn(
-                    "inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:min-h-9",
+                    "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-1 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:min-h-9",
                     method === m
-                      ? "bg-background text-foreground shadow-xs"
+                      ? "bg-background text-primary shadow-xs"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -282,7 +283,7 @@ export function CertificateIssuePage() {
                     <ShieldCheck />
                     <AlertTitle>尚无有效的根 CA</AlertTitle>
                     <AlertDescription>
-                      <p>自签签发需要一个有效(active)的根 CA。请先创建或导入根 CA。</p>
+                      <p>请先创建或导入有效的根 CA。</p>
                       <Button
                         type="button"
                         size="sm"
@@ -310,7 +311,7 @@ export function CertificateIssuePage() {
                   </Select>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  由根 CA 直接签发内网证书,不经 ACME 域名验证;签发为本地操作,证书很快转「有效」。
+                  本地根 CA 直接签发内网证书，无需 ACME 域名验证。
                 </p>
               </div>
             ) : (
@@ -324,7 +325,7 @@ export function CertificateIssuePage() {
                       <BadgeCheck />
                       <AlertTitle>尚无已注册的 ACME 账户</AlertTitle>
                       <AlertDescription>
-                        <p>公共 ACME 签发需要一个已注册的账户。账户配置与注册在 ACME 模块。</p>
+                        <p>请先添加并注册 ACME 账户。</p>
                         <Button
                           type="button"
                           size="sm"
@@ -355,9 +356,9 @@ export function CertificateIssuePage() {
                 </div>
                 <Alert>
                   <KeyRound />
-                  <AlertTitle>验证方式在 ACME 模块衔接</AlertTitle>
+                  <AlertTitle>域名验证方式</AlertTitle>
                   <AlertDescription>
-                    发起后经 ACME 验证域名控制权(HTTP-01 / DNS-01);通配符域名限 DNS-01。验证向导明细在 ACME 模块,本页仅衔接入口。
+                    发起后需通过 HTTP-01 或 DNS-01 验证域名控制权。通配符域名仅支持 DNS-01。
                   </AlertDescription>
                 </Alert>
               </div>
@@ -366,12 +367,12 @@ export function CertificateIssuePage() {
         </Card>
 
         {formError && (
-          <Alert variant="destructive">
+          <Alert variant="destructive" className="md:col-span-2">
             <AlertDescription>{formError}</AlertDescription>
           </Alert>
         )}
 
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex items-center justify-end gap-2 md:col-span-2">
           <Button
             type="button"
             variant="outline"

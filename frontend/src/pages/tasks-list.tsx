@@ -129,10 +129,10 @@ export function TasksListPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1440px] p-4 sm:p-6 lg:p-8">
+    <div className="mx-auto w-full max-w-[1440px] p-4 sm:p-5 lg:p-8">
       <PageHeader
         title="执行记录"
-        description="追踪签发、续签与吊销流程；失败任务可重试，进行中的任务可取消。"
+        description="追踪签发、续签与吊销进度，查看失败原因。"
       />
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-card">
@@ -145,7 +145,7 @@ export function TasksListPage() {
               setPage(1);
             }}
           >
-            <SelectTrigger aria-label="按任务类型筛选" size="sm" className="w-32">
+            <SelectTrigger aria-label="按任务类型筛选" size="sm" className="min-w-0 flex-1 sm:w-32 sm:flex-none">
               <SelectValue placeholder="类型" />
             </SelectTrigger>
             <SelectContent>
@@ -164,7 +164,7 @@ export function TasksListPage() {
               setPage(1);
             }}
           >
-            <SelectTrigger aria-label="按任务状态筛选" size="sm" className="w-40">
+            <SelectTrigger aria-label="按任务状态筛选" size="sm" className="min-w-0 flex-1 sm:w-36 sm:flex-none">
               <SelectValue placeholder="状态" />
             </SelectTrigger>
             <SelectContent>
@@ -177,26 +177,27 @@ export function TasksListPage() {
               <SelectItem value="cancelled">{statusLabel("cancelled")}</SelectItem>
             </SelectContent>
           </Select>
-          <div className="flex items-center gap-1.5">
-            <Label htmlFor="task-from" className="text-xs text-muted-foreground">
+          <div className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 sm:flex sm:w-auto">
+            <Label htmlFor="task-from" className="text-xs text-muted-foreground sm:sr-only lg:not-sr-only">
               开始日期
             </Label>
             <Input
               id="task-from"
               type="date"
-              className="w-36 md:h-8"
+              className="min-w-0 px-1.5 sm:w-36 sm:flex-none md:h-8"
               value={dateFrom}
               onChange={(e) => {
                 setDateFrom(e.target.value);
                 setPage(1);
               }}
             />
-            <span className="text-xs text-muted-foreground">→</span>
+            <span aria-hidden="true" className="hidden text-xs text-muted-foreground sm:inline">→</span>
+            <Label htmlFor="task-to" className="text-xs text-muted-foreground sm:sr-only">结束日期</Label>
             <Input
               aria-label="结束日期"
               id="task-to"
               type="date"
-              className="w-36 md:h-8"
+              className="min-w-0 px-1.5 sm:w-36 sm:flex-none md:h-8"
               value={dateTo}
               onChange={(e) => {
                 setDateTo(e.target.value);

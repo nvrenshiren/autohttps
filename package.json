@@ -1,0 +1,18 @@
+{
+  "name": "desktop-workspace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "frontend:install": "npm --prefix frontend ci",
+    "dev": "npm --prefix frontend run dev",
+    "typecheck": "npm --prefix frontend run typecheck",
+    "build": "npm --prefix frontend run build",
+    "preview": "npm --prefix frontend run preview",
+    "desktop:check": "npm run build && cargo check --locked --package desktop",
+    "desktop:dev": "npm run build && cargo run --locked --package desktop --bin desktop",
+    "desktop:debug": "npm run build && cargo build --locked --package desktop --bin desktop",
+    "desktop:build:exe": "npm run build && cargo build --release --locked --package desktop --bin desktop",
+    "desktop:build": "npm run desktop:build:exe",
+    "desktop:paths": "node -p \"JSON.parse(require('node:child_process').execFileSync('cargo',['metadata','--locked','--no-deps','--format-version','1'])).target_directory\""
+  }
+}

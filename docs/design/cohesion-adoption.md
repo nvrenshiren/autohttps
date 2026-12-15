@@ -29,3 +29,22 @@
 ## 产品图标
 
 `assets/icon.svg` 是 autohttps 产品图标；前端入口为 `frontend/public/icon.svg`。桌面尺寸 PNG 由 `tools/render_icons.py` 生成；`frontend/public/favicon-32.png` 单独维护。
+
+## 桌面窗口与多端布局
+
+- 同步时将设计系统的 `preview/shadcn/tokens.css` 与 `tokens/tokens.css` 分别更新到上述快照。概览中的证书防伪纹使用正式 `theme/cohesion-theme.json` 的 `brand.cover` 和 Logo 色。纹理仅标识证书资产，不表示安全等级或比例。
+- 顶栏按明暗主题采用逐科原色或白色 W 与 autohttps 产品名。原图只展示完整图形部分，品牌名用文本“逐科 / whzhuke”。产品应用图标仍保留原锁形图案。
+- 800 × 600 的默认窗口提供概览、证书及导航菜单。待处理清单与常用操作并排，签发时并排选择域名和签发方式。窄屏改为单列，保留底部导航、可换行域名及带标签的日期输入。
+- 仅 Tauri 主窗口隐藏系统装饰。应用顶栏空白区支持拖动，最小化、最大化、还原和关闭使用 Tauri 窗口 API。关闭沿用 Rust 的托盘逻辑。窗口权限由 `crates/desktop/capabilities/window.json` 限定到本机回环页面和主窗口。桌面端保留输入框、文本域和可编辑区域的正常选择与全选。代码、日志、错误与等宽技术值可选择复制。浏览器访问时不显示桌面操作。
+- 变更后在 `frontend` 执行 `npm run build`，再在仓库根目录执行 `cargo check --locked -p desktop`。浏览器模拟可以核对界面和调用参数，真实拖动、系统缩放和托盘恢复仍需 Windows 桌面验收。
+
+## 逐科设计系统 2.0.0 资源记录
+
+下表记录共享项目的相对路径与原文件 SHA-256。文本为 UTF-8，按原始字节计算，不转换换行。刷新快照时同步核对来源与下表，映射及生成文件按对应主题角色复核。
+
+| 共享来源 | 项目接入 | 来源 SHA-256 |
+| --- | --- | --- |
+| `preview/shadcn/tokens.css` | frontend/src/theme/cohesion-shadcn-tokens.css | `95007338049cf7088b5a51fb4dfb1485a45189b4b952baaa33ce6b0527c3dc5a` |
+| `tokens/tokens.css` | frontend/src/theme/cohesion-tokens.css | `7576eeead8639a469850e4eb85fa5b89920b75f8d5369ce99eeec6f330762677` |
+| `原色.png` | frontend/public/cohesion-logo-color.png | `58198d5cd74ea5fce6d3ceeb0e08cd85011b23a4f12c399760c7d583f17278cd` |
+| `白色.png` | frontend/public/cohesion-logo-white.png | `6b5c6895a48a8a6d398d1fbb19bd5d9ec1fb444cb267769ab97fc7721090340f` |

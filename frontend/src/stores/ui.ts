@@ -22,7 +22,7 @@ export function applyTheme(theme: Theme) {
   root.dataset.shadcnTheme = theme;
   root.dataset.density = "comfortable";
   const themeColor = document.querySelector('meta[name="theme-color"]');
-  themeColor?.setAttribute("content", theme === "dark" ? "#141414" : "#ffffff");
+  themeColor?.setAttribute("content", theme === "dark" ? "#101B20" : "#ffffff");
   localStorage.setItem(THEME_KEY, theme);
 }
 

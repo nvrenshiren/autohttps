@@ -1,5 +1,6 @@
-import { ChevronRight } from "lucide-react";
+import { ArrowLeft, ChevronRight } from "lucide-react";
 import { Link } from "react-router";
+import { cn } from "@/lib/utils";
 
 export interface Crumb {
   label: string;
@@ -18,25 +19,29 @@ export function PageHeader({
   crumbs?: Crumb[];
   actions?: React.ReactNode;
 }) {
-  const context = crumbs?.[0]?.label ?? (title === "证书概览" ? "证书运行" : title);
-
+  const trail = crumbs?.filter((c) => c.to || c.label !== title);
+  const compact = !description && !trail?.length;
   return (
-    <div data-slot="page-header" className="mb-7 flex flex-col items-stretch gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div data-slot="page-header" className={cn(
+      "mb-5 flex gap-4 sm:flex-row sm:items-end sm:justify-between",
+      compact ? "flex-wrap items-center justify-between" : "flex-col items-stretch",
+    )}>
       <div className="min-w-0">
-        {crumbs && crumbs.length > 0 && (
+        {trail && trail.length > 0 && (
           <nav aria-label="面包屑" className="mb-3 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-            {crumbs.map((c, i) => (
+            {trail.map((c, i) => (
               <span
                 key={i}
-                aria-current={i === crumbs.length - 1 ? "page" : undefined}
-                className="inline-flex items-center gap-1"
+                aria-current={!c.to && i === trail.length - 1 ? "page" : undefined}
+                className="inline-flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]"
               >
                 {i > 0 && <ChevronRight aria-hidden="true" className="size-3" />}
                 {c.to ? (
                   <Link
                     to={c.to}
-                    className="rounded-sm transition-colors hover:text-link focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2"
+                    className="inline-flex items-center gap-1 rounded-sm transition-colors hover:text-link focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2"
                   >
+                    {trail.length === 1 && <ArrowLeft aria-hidden="true" className="size-3" />}
                     {c.label}
                   </Link>
                 ) : (
@@ -46,16 +51,12 @@ export function PageHeader({
             ))}
           </nav>
         )}
-        <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold tracking-[0.12em] text-primary">
-          <span aria-hidden="true" className="h-4 w-0.5 rounded-full bg-primary" />
-          <span>{context}</span>
-        </div>
-        <h1 className="max-w-full break-words font-display text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{title}</h1>
+        <h1 className="max-w-full break-words font-display text-2xl font-semibold leading-tight tracking-tight sm:text-[26px]">{title}</h1>
         {description && (
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>
+          <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>
         )}
       </div>
-      {actions && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 sm:max-w-[60%] sm:justify-end">{actions}</div>}
     </div>
   );
 }
