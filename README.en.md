@@ -18,6 +18,10 @@ Manage public and internal certificates on your desktop, or run autohttps on a s
 
 </div>
 
+![Certificate overview with renewal failures, upcoming expirations and pending requests](docs/screenshots/zhengshuxia.png)
+
+*This preview uses example domains and simulated certificate data.*
+
 ## Choose a validation method
 
 The server can automate HTTP-01 validation with Webroot. Manual file uploads and DNS TXT records need your input on renewal. Export the issued certificate and deploy it to the service that uses it.
