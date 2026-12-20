@@ -1,6 +1,6 @@
-# autohttps · 逐科设计系统接入
+# 证书匣 · 逐科设计系统接入
 
-本文件记录 autohttps 如何接入 whzhuke 逐科设计系统。品牌、颜色和组件样式遵循设计系统；页面结构由 autohttps 的产品需求和使用任务决定。
+本文件记录证书匣如何接入逐科 / whzhuke 设计系统。品牌、颜色和组件样式遵循设计系统，页面结构由产品需求和使用任务决定。
 
 设计系统正式入口为 `D:\Work\dawi\design`，规范见其 `README.md` 与 `DESIGN.md`；业务仓库内的主题文件是供构建使用的快照。
 
@@ -28,12 +28,14 @@
 
 ## 产品图标
 
-`assets/icon.svg` 是 autohttps 产品图标；前端入口为 `frontend/public/icon.svg`。桌面尺寸 PNG 由 `tools/render_icons.py` 生成；`frontend/public/favicon-32.png` 单独维护。
+证书匣的应用图标由绿色底、两张证书和白色收纳匣组成。产品图标用于桌面应用、系统托盘和浏览器标签页，右上角留给托盘待处理红点。
+
+调整图形时同步维护 `assets/icon.svg` 和 `tools/render_icons.py` 的几何参数。仓库根目录运行 `python tools/render_icons.py` 生成桌面 PNG、ICO，并同步 `frontend/public/icon.svg` 和 `frontend/public/favicon-32.png`。16、24、32 像素版加宽匣口留白并放大圆章。
 
 ## 桌面窗口与多端布局
 
 - 同步时将设计系统的 `preview/shadcn/tokens.css` 与 `tokens/tokens.css` 分别更新到上述快照。概览中的证书防伪纹使用正式 `theme/cohesion-theme.json` 的 `brand.cover` 和 Logo 色。纹理仅标识证书资产，不表示安全等级或比例。
-- 顶栏按明暗主题采用逐科原色或白色 W 与 autohttps 产品名。原图只展示完整图形部分，品牌名用文本“逐科 / whzhuke”。产品应用图标仍保留原锁形图案。
+- 顶栏按明暗主题采用逐科原色或白色 W，完整显示图形部分。主标题为“证书匣”，下方标注“逐科 / whzhuke”。
 - 默认窗口为 1120 × 760，最小 800 × 600。左侧为可折叠导航，右侧为独立滚动工作区。待处理清单与常用操作并排，签发时并排选择域名和签发方式。窄屏改为单列，保留底部导航、可换行域名及带标签的日期输入。
 - 仅 Tauri 主窗口隐藏系统装饰。应用顶栏空白区支持拖动，最小化、最大化、还原和关闭使用 Tauri 窗口 API。关闭沿用 Rust 的托盘逻辑。窗口权限由 `crates/desktop/capabilities/window.json` 限定到本机回环页面和主窗口。桌面端保留输入框、文本域和可编辑区域的正常选择与全选。代码、日志、错误与等宽技术值可选择复制。浏览器访问时不显示桌面操作。
 - 变更后在 `frontend` 执行 `npm run build`，再在仓库根目录执行 `cargo check --locked -p desktop`。浏览器模拟可以核对界面和调用参数，真实拖动、系统缩放和托盘恢复仍需 Windows 桌面验收。

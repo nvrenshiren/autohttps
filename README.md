@@ -1,6 +1,8 @@
 <div align="center">
 
-# autohttps
+<img src="assets/icon.svg" width="88" height="88" alt="" />
+
+# 证书匣
 
 **跨平台 HTTPS 证书全生命周期管理工具 · 桌面 + 服务器双形态**
 
@@ -12,9 +14,15 @@
 
 **中文** · [English](README.en.md) · [桌面目录、开发命令与编译配置](docs/development/desktop.md)
 
-让「维护一批域名 + 一组证书」这件事变得省心 —— 启动即检测、到期前自动续、失败有清晰提示。
+集中管理公网和内网证书，启动时检测，到期前续签，失败时提醒。
 
 </div>
+
+## Windows 下载与验签
+
+在 [GitHub Releases](https://github.com/nvrenshiren/autohttps/releases) 下载便携版。配有 `.sig` 的版本可用[固定公钥](tools/signing/autohttps.pub)核对文件和版本。历史预览版可能没有签名文件。
+
+[Code signing policy / 代码签名策略](docs/code-signing.md) · [隐私说明](docs/privacy.md)。SignPath Foundation 接入尚未获批，当前预览版不提供 Windows 发布者签名。
 
 ---
 
@@ -34,6 +42,8 @@
 ---
 
 ## 🚀 快速开始
+
+证书匣原名 `autohttps`。升级时可继续使用原有数据目录、环境变量和 WebDAV 备份路径。
 
 前置:Rust 1.88+、Node.js 20.19+ 或 22.12+。
 

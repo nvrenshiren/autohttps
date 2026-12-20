@@ -1,66 +1,70 @@
-"""autohttps 图标渲染器 —— 纯 Python(无 Pillow/ImageMagick 依赖),确定性重生成全部图标。
+"""证书匣图标构建。运行 python tools/render_icons.py，同步桌面图标及 Web 图标。
 
-用法: python tools/render_icons.py
-产物: crates/desktop/icons/{icon.png, 128x128.png, 128x128@2x.png, 64x64.png, 48x48.png,
-      32x32.png, 24x24.png, 16x16.png, icon.ico}
-设计源(可读): assets/icon.svg(主几何;本脚本才是构建用真相,SVG 仅展示/文档用)。
-
-两套几何:主几何(1024..48)与加粗变体(32/24/16 —— 锁体放大 ~1.2x、描边加粗,
-保证托盘小尺寸下轮廓可辨)。渲染 = 解析式 SDF + 预乘 alpha 超采样抗锯齿。
+使用标准库按 assets/icon.svg 的 1024 坐标生成 PNG 和 ICO。
+小尺寸加宽匣口的留白、放大圆章，避免在托盘和标签页里粘连。
 """
-import math, struct, zlib
+import math
+import struct
+import zlib
+from pathlib import Path
 
-OUT_DIR = "crates/desktop/icons"
+ROOT = Path(__file__).resolve().parent.parent
+OUT_DIR = ROOT / "crates/desktop/icons"
+PUBLIC = ROOT / "frontend/public"
 
-BG_TOP = (0x16, 0x7C, 0x4B)   # COHESION 浅色主色 #167C4B
-BG_BOT = (0x0B, 0x57, 0x35)   # COHESION 主色 active #0B5735
-PAPER  = (0xFF, 0xFF, 0xFF)   # 白色锁体与验证标记
-INK    = (0x0B, 0x57, 0x35)   # 对勾与主色保持一致
+GREEN = (0x00, 0x79, 0x57)
+DARK = (0x00, 0x64, 0x48)
+PAPER = (255, 255, 255, 255)
+RIBBON = ((504, 408), (456, 536), (512, 516), (544, 556), (560, 420),
+          (576, 556), (608, 516), (664, 536), (616, 408))
 
-def make_shade(W, H, squircle_r, stroke, key, check_w, body, shackle):
-    def lerp(a, b, t): return a + (b - a) * t
-    def sqdist_seg(px, py, x1, y1, x2, y2):
-        dx, dy = x2 - x1, y2 - y1
-        if dx == 0 and dy == 0: return (px - x1) ** 2 + (py - y1) ** 2
-        t = max(0, min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)))
-        cx, cy = x1 + t * dx, y1 + t * dy
-        return (px - cx) ** 2 + (py - cy) ** 2
-    def inside_squircle(x, y):
-        r = squircle_r
-        cx = min(max(x, r), W - r); cy = min(max(y, r), H - r)
-        return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
-    (sx0, _, sx1, sy1, arch_cx, arch_cy, arch_r) = shackle
-    def shackle_dist(x, y):
-        d1 = sqdist_seg(x, y, sx0, arch_cy, sx0, sy1) ** 0.5
-        d2 = sqdist_seg(x, y, sx1, arch_cy, sx1, sy1) ** 0.5
-        dd = math.hypot(x - arch_cx, y - arch_cy)
-        darch = abs(dd - arch_r) if y <= arch_cy + 8 else 1e9
-        return min(d1, d2, darch)
-    (bx, by, bw, bh, br) = body
-    def body_ring(x, y):
-        def inside(rx0, ry0, rw, rh, rr):
-            cx = min(max(x, rx0 + rr), rx0 + rw - rr); cy = min(max(y, ry0 + rr), ry0 + rh - rr)
-            if rx0 + rr <= x <= rx0 + rw - rr and ry0 <= y <= ry0 + rh: return True
-            if rx0 <= x <= rx0 + rw and ry0 + rr <= y <= ry0 + rh - rr: return True
-            return (x - cx) ** 2 + (y - cy) ** 2 <= rr * rr
-        s = stroke
-        return inside(bx, by, bw, bh, br) and not inside(bx + s, by + s, bw - 2 * s, bh - 2 * s, max(1, br - s))
-    (kr, ky) = key
-    kx = body[0] + body[2] // 2
-    CHECK = [(kx - 0.69 * kr, ky - 0.16 * kr), (kx - 0.20 * kr, ky + 0.31 * kr), (kx + 0.69 * kr, ky - 0.58 * kr)]
-    def check_dist(x, y):
-        return min(sqdist_seg(x, y, *CHECK[0], *CHECK[1]), sqdist_seg(x, y, *CHECK[1], *CHECK[2])) ** 0.5
+
+def rounded_rect(x, y, left, top, right, bottom, radius):
+    dx = max(left + radius - x, x - right + radius, 0)
+    dy = max(top + radius - y, y - bottom + radius, 0)
+    return dx * dx + dy * dy <= radius * radius
+
+
+def gradient(start, end, t):
+    return (*(round(a + (b - a) * t) for a, b in zip(start, end)), 255)
+
+
+def in_ribbon(x, y):
+    inside = False
+    x0, y0 = RIBBON[-1]
+    for x1, y1 in RIBBON:
+        if (y0 > y) != (y1 > y) and x < x0 + (x1 - x0) * (y - y0) / (y1 - y0):
+            inside = not inside
+        x0, y0 = x1, y1
+    return inside
+
+
+def make_shade(small=False):
+    angle = math.radians(7)
+    cos, sin = math.cos(angle), math.sin(angle)
+    seal_r = 104 if small else 92
+    lip = 736 if small else 704
+
     def shade(x, y):
-        if not inside_squircle(x, y): return (0, 0, 0, 0)
-        t = y / H
-        base = tuple(round(lerp(BG_TOP[i], BG_BOT[i], t)) for i in range(3))
-        hl = 0.06 * 255 if y < 0.41 * H else 0
-        col = (min(255, base[0] + round(hl)), min(255, base[1] + round(hl)), min(255, base[2] + round(hl)), 255)
-        if shackle_dist(x, y) <= stroke / 2 or body_ring(x, y): col = (*PAPER, 255)
-        if (x - kx) ** 2 + (y - ky) ** 2 <= kr * kr:
-            col = (*PAPER, 255)
-            if check_dist(x, y) <= check_w / 2: col = (*INK, 255)
-        return col
+        if not rounded_rect(x, y, 0, 0, 1024, 1024, 224):
+            return (0, 0, 0, 0)
+
+        dx = abs(x - 512)
+        if y >= lip - dx * (lip - 504) / 320 and rounded_rect(x, y, 128, 504, 896, 880, 64):
+            return PAPER
+        if y <= 636 - dx / 2:
+            if rounded_rect(x, y, 304, 224, 816, 672, 44):
+                if (x - 560) ** 2 + (y - 364) ** 2 <= seal_r ** 2:
+                    return (*DARK, 255)
+                if 408 <= y <= 556 and in_ribbon(x, y):
+                    return (*GREEN, 255)
+                return PAPER
+            # 反向旋转到后排证书的局部坐标。
+            u = (x - 184) * cos - (y - 172) * sin
+            v = (x - 184) * sin + (y - 172) * cos
+            if rounded_rect(u, v, 0, 0, 512, 512, 44):
+                return gradient((198, 245, 85), (177, 198, 64), v / 512)
+        return gradient(GREEN, DARK, y / 1024)
     return shade
 
 def render_png(path, out_size, shade, src, AA):
@@ -98,16 +102,10 @@ def pack_ico(path, frames):
     open(path, "wb").write(header + entries + blob)
 
 def main():
-    # 主几何(1024 基准)
-    main_shade = make_shade(1024, 1024, 236, 76, (74, 628), 38,
-                            body=(256, 470, 512, 400, 84),
-                            shackle=(352, 0, 672, 470, 512, 372, 160))
-    # 小尺寸加粗变体:锁体放大 ~1.2x、描边 +16、圆章/对勾加大
-    small_shade = make_shade(1024, 1024, 210, 92, (92, 640), 46,
-                             body=(212, 436, 600, 460, 96),
-                             shackle=(317, 0, 707, 436, 512, 342, 195))
+    main_shade = make_shade()
+    small_shade = make_shade(small=True)
     jobs = [  # (文件名, 尺寸, 几何, 超采样)
-        ("icon.png", 1024, main_shade, 1),
+        ("icon.png", 1024, main_shade, 2),
         ("128x128@2x.png", 256, main_shade, 4),
         ("128x128.png", 128, main_shade, 8),
         ("64x64.png", 64, main_shade, 16),
@@ -125,6 +123,8 @@ def main():
                      (64, "64x64.png"), (128, "128x128.png"), (256, "128x128@2x.png")]
     ])
     print("  icon.ico (16/24/32/48/64/128/256)")
+    (PUBLIC / "icon.svg").write_bytes((ROOT / "assets/icon.svg").read_bytes())
+    (PUBLIC / "favicon-32.png").write_bytes((OUT_DIR / "32x32.png").read_bytes())
 
 if __name__ == "__main__":
     main()

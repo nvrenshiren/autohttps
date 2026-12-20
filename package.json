@@ -13,6 +13,8 @@
     "desktop:debug": "npm run build && cargo build --locked --package desktop --bin desktop",
     "desktop:build:exe": "npm run build && cargo build --release --locked --package desktop --bin desktop",
     "desktop:build": "npm run desktop:build:exe",
+    "desktop:signed": "npm run desktop:build:exe && pwsh -NoProfile -File tools/signing/package.ps1 -IncludeInstaller && pwsh -NoProfile -File tools/signing/sign.ps1 -IncludeInstaller",
+    "desktop:verify": "pwsh -NoProfile -File tools/signing/sign.ps1 -IncludeInstaller -VerifyOnly",
     "desktop:paths": "node -p \"JSON.parse(require('node:child_process').execFileSync('cargo',['metadata','--locked','--no-deps','--format-version','1'])).target_directory\""
   }
 }

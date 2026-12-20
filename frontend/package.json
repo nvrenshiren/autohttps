@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "autohttps 前端 SPA(两形态共用)· React 19 + Vite + TS 5.8 + Tailwind v4 + shadcn",
+  "description": "证书匣桌面端和服务器端共用的 Web 管理界面",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.0",
+    "@tauri-apps/cli": "2.13.1",
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

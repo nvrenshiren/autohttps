@@ -6,13 +6,14 @@
 //! **不依赖先跑前端构建**。真正的 SPA 产物仍由 `npm run build` 生成覆盖;缺产物时运行期回退
 //! "请先构建前端" 提示(见 `embed.rs`)。
 //!
-//! 不发 `rerun-if-changed`:采用 Cargo 默认(包内文件变动即重跑),从而在 `embed.rs` 变更触发
-//! proc-macro 重展开的**同一次**构建里,先重建目录再展开,避免目录被清空后编译失败。
+//! 前端产物在 crate 目录之外。重新构建前端后必须重新嵌入，避免给包含旧页面的程序签名。
 
 use std::path::Path;
 
 fn main() {
     let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/dist");
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed={}", dist.display());
     if let Err(e) = std::fs::create_dir_all(&dist) {
         println!("cargo:warning=无法创建 frontend/dist 占位目录: {e}");
     }

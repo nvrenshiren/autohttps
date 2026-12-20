@@ -1,4 +1,4 @@
-//! autohttps 服务器进程(前台运行,可由操作系统服务管理器托管;ARCHITECTURE §4.1)。
+//! 证书匣服务器进程(前台运行,可由操作系统服务管理器托管;ARCHITECTURE §4.1)。
 //!
 //! boot 序列(§7):建/迁移 SQLite(WAL)→ 崩溃恢复 → 启动 axum(REST + SSE + 内嵌 SPA)。
 //! 执行器/扫描器/自动续签均已接线;进程起来即 serve API + SPA、连 SQLite、消费任务队列。
@@ -67,7 +67,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = autohttps_api::app(ctx);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
-    tracing::info!("autohttps 服务器已启动 → http://{addr}  (Web UI + API)");
+    tracing::info!("证书匣服务器已启动 → http://{addr}  (Web UI + API)");
     tracing::info!("  · REST/SSE 挂在 /api;SPA 由内嵌产物提供(未构建前端则提示先 npm run build)");
 
     axum::serve(listener, app).await?;

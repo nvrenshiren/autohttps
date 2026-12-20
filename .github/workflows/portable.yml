@@ -10,62 +10,149 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write # 创建 Release 需要
+  contents: read
 
 jobs:
-  windows-portable:
-    name: Windows portable zip
+  build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.version.outputs.sha256 }}
+      artifact: ${{ steps.app.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: "20"
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-
-      # desktop.exe 经 rust-embed 内嵌 frontend/dist,必须先构建前端
-      - name: Build frontend (dist embedded into exe)
-        working-directory: frontend
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Build frontend
         run: |
-          npm ci
+          npm --prefix frontend ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
-
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build desktop (release)
-        run: cargo build --release --locked -p desktop
-
-      # 版本号 = tauri.conf.json version + CI 运行序号(semver 预发布),如 0.1.0-dev.42
-      - name: Resolve version
+      - name: Embed the prerelease version in the application
+        id: version
         shell: pwsh
         run: |
-          $base = (Get-Content crates/desktop/tauri.conf.json | ConvertFrom-Json).version
-          $ver = "$base-dev.${{ github.run_number }}"
-          echo "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - name: Package portable zip
-        shell: pwsh
-        run: |
-          $name = "autohttps-windows-x86_64-v${{ env.APP_VERSION }}-portable"
-          New-Item -ItemType Directory -Path "dist/$name" | Out-Null
-          Copy-Item target/release/desktop.exe "dist/$name/autohttps.exe"
-          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
-          echo "PKG_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - uses: actions/upload-artifact@v4
+          $base = (Get-Content crates/desktop/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($base -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid base version' }
+          $version = "$base-dev.$env:GITHUB_RUN_NUMBER"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $env:TAURI_CONFIG = @{version=$version} | ConvertTo-Json -Compress
+          cargo build --release --locked -p desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tools/signing/package.ps1 -Version $version -Directory unsigned-app -StageForSignPath
+          "sha256=$((Get-FileHash -LiteralPath unsigned-app/autohttps.exe).Hash)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: app
         with:
-          name: ${{ env.PKG_NAME }}
-          path: dist/${{ env.PKG_NAME }}.zip
+          name: unsigned-app
+          path: unsigned-app/autohttps.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    if: github.repository == 'nvrenshiren/autohttps' && github.ref == 'refs/heads/master'
+    environment: windows-signing
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      APP_VERSION: ${{ needs.build.outputs.version }}
+      SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED || 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+      - run: npm --prefix frontend ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-app
+          path: unsigned-app
+      - name: Check build digest and signing configuration
+        shell: pwsh
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_RELEASE_POLICY_SLUG: ${{ vars.SIGNPATH_RELEASE_POLICY_SLUG }}
+        run: |
+          if ((Get-FileHash -LiteralPath unsigned-app/autohttps.exe).Hash -ne $env:EXPECTED_SHA256) { throw 'Build digest mismatch' }
+          if ($env:SIGNPATH_ENABLED -notin '', 'true', 'false') { throw 'Invalid SIGNPATH_ENABLED' }
+          if ($env:SIGNPATH_ENABLED -eq 'true') {
+            foreach ($name in 'SIGNPATH_API_TOKEN','SIGNPATH_ORGANIZATION_ID','SIGNPATH_PROJECT_SLUG','SIGNPATH_RELEASE_POLICY_SLUG') {
+              if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name" }
+            }
+          }
+      - name: Request Windows publisher signature
+        if: env.SIGNPATH_ENABLED == 'true'
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_RELEASE_POLICY_SLUG }}
+          artifact-configuration-slug: windows-app-v1
+          github-artifact-id: ${{ needs.build.outputs.artifact }}
+          parameters: |
+            version: ${{ toJSON(needs.build.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 9000
+          output-artifact-directory: signed-app
+      - name: Verify application and package portable ZIP
+        shell: pwsh
+        run: |
+          $params = @{Version=$env:APP_VERSION; Directory='deliverables'; OriginalApp='unsigned-app/autohttps.exe'}
+          if ($env:SIGNPATH_ENABLED -eq 'true') { $params.SignedApp = 'signed-app/autohttps.exe' }
+          ./tools/signing/package.ps1 @params
+      - name: Sign final application and ZIP
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./tools/signing/sign.ps1 -Directory deliverables -Version $env:APP_VERSION
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: autohttps-windows-x86_64-v${{ env.APP_VERSION }}-portable
+          path: deliverables/
           if-no-files-found: error
 
-      # 每次 push 一个新 prerelease,首页 Releases 栏可见最新版
-      - name: Create prerelease
-        uses: softprops/action-gh-release@v2
+  publish:
+    needs: [build, sign]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      APP_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          tag_name: v${{ env.APP_VERSION }}
-          name: v${{ env.APP_VERSION }}
-          prerelease: true
-          files: dist/${{ env.PKG_NAME }}.zip
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: autohttps-windows-x86_64-v${{ env.APP_VERSION }}-portable
+          path: deliverables
+      - name: Verify downloaded signatures and checksums without signing credentials
+        shell: pwsh
+        run: ./tools/signing/sign.ps1 -Directory deliverables -Version $env:APP_VERSION -VerifyOnly
+      - name: Create prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem -LiteralPath deliverables -File).FullName
+          if ($files.Count -ne 5) { throw 'Unexpected release files' }
+          $status = 'Windows Authenticode is not included in this preview.'
+          if ((Get-AuthenticodeSignature -LiteralPath (Get-Item deliverables/*.exe).FullName).Status -eq 'Valid') {
+            $status = 'Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).'
+          }
+          $notes = "证书匣 · HTTPS certificate manager. Tauri signatures and SHA-256 included. $status [Code signing policy](https://github.com/nvrenshiren/autohttps/blob/master/docs/code-signing.md)"
+          gh release create "v$env:APP_VERSION" @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "证书匣 v$env:APP_VERSION" --prerelease --notes $notes

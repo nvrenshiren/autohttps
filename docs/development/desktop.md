@@ -1,4 +1,6 @@
-# autohttps 桌面开发
+# 证书匣桌面开发
+
+桌面显示名和托盘提示取自 Tauri 的 `productName`。为兼容旧版本，应用标识沿用 `com.autohttps.desktop`，开机自启登记名和默认数据目录名沿用 `autohttps`。
 
 所有命令均在仓库根目录执行。首次使用先运行 `npm run frontend:install`，日常修改后用 `npm run desktop:check` 验证前端和 Rust 的衔接。
 
@@ -32,6 +34,8 @@
 | `desktop:debug` | 生成 `debug/desktop.exe`，不启动程序 |
 | `desktop:build:exe` | 生成 `release/desktop.exe`，跳过安装包与分发步骤 |
 | `desktop:build` | 生成桌面可执行文件，便携版归档由 CI 处理 |
+| `desktop:signed` | 在 Windows x64 生成带版本号的程序、NSIS 安装包、便携 ZIP、Tauri 分离签名和 SHA-256 清单，见[签名策略](../code-signing.md) |
+| `desktop:verify` | 只用公钥复验上述本地文件和清单 |
 | `desktop:paths` | 从 Cargo 元数据读取上述 `debug/` 和 `release/` 的父目录 |
 
 ## 调试与空间

@@ -163,10 +163,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </a>
 
       <header data-tauri-drag-region={desktop ? "" : undefined} className="app-topbar relative z-20 flex min-h-14 shrink-0 items-center gap-3 border-b border-border bg-background px-3 sm:px-5 lg:px-7">
-        <NavLink to="/" aria-label="逐科 / whzhuke · autohttps 概览" className="flex shrink-0 items-center gap-2 rounded-sm focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2">
+        <NavLink to="/" aria-label="逐科 / whzhuke · 证书匣概览" className="flex shrink-0 items-center gap-2 rounded-sm focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-offset-2">
           <BrandMark />
           <span className="flex flex-col leading-tight">
-            <span className="text-[17px] font-semibold tracking-tight">autohttps</span>
+            <span className="text-[17px] font-semibold tracking-tight">证书匣</span>
             <span className="mt-0.5 text-[10px] font-medium text-muted-foreground">逐科 / whzhuke</span>
           </span>
         </NavLink>

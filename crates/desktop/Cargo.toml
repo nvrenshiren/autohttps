@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "autohttps 桌面壳(形态宿主):Tauri v2,进程内起回环 axum,窗口 800×600"
+description = "证书匣桌面端，基于 Tauri v2，内嵌 axum 回环服务"
 
 [[bin]]
 name = "desktop"

@@ -1,4 +1,4 @@
-//! autohttps 桌面壳(形态宿主,ARCHITECTURE §4.2)。
+//! 证书匣桌面壳(形态宿主,ARCHITECTURE §4.2)。
 //!
 //! 方案 A(统一 HTTP + SSE):进程内启动**同一** axum 服务,绑定 `127.0.0.1:<回环端口>`(仅回环、机外不可达),
 //! Tauri WebView 导航到 `http://127.0.0.1:<port>`(见 tauri.conf.json 的 window.url)。前端与网络层
@@ -26,7 +26,7 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_autostart::ManagerExt;
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -159,10 +159,11 @@ fn show_main_window(app: &AppHandle) {
 /// 可安全从任意线程调用(TrayIcon 被标记 Send+Sync)。
 fn apply_badge(tray: &TrayIcon, icons: &TrayIcons, pending: i64) {
     let _ = tray.set_icon(Some(icons.image(pending > 0)));
+    let name = &tray.app_handle().package_info().name;
     let tip = if pending > 0 {
-        format!("autohttps · {pending} 项待处理")
+        format!("{name} · {pending} 项待处理")
     } else {
-        "autohttps".to_string()
+        name.clone()
     };
     let _ = tray.set_tooltip(Some(tip));
 }
@@ -218,11 +219,12 @@ pub(super) fn run() -> anyhow::Result<()> {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
-        // 开机自启:Rust 侧驱动(app.autolaunch());启动后按 settings 同步。
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            None,
-        ))
+        // 沿用旧版自启登记名，避免更换产品名后重复登记或无法关闭旧启动项。
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("autohttps")
+                .build(),
+        )
         // 原生保存对话框 + 文件写入:桌面导出走 save() 选路径 + writeFile 写盘(前端 lib/download.ts
         // 按 runMode=desktop 分流)。权限/scope 见 capabilities/default.json(远程回环 URL 授权)。
         .plugin(tauri_plugin_dialog::init())
@@ -237,7 +239,7 @@ pub(super) fn run() -> anyhow::Result<()> {
 
             let tray = TrayIconBuilder::with_id(TRAY_ID)
                 .icon(icons.image(false))
-                .tooltip("autohttps")
+                .tooltip(&app.package_info().name)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {

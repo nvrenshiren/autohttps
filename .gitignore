@@ -25,6 +25,12 @@ yarn-debug.log*
 pnpm-debug.log*
 
 # Environment (keep example files tracked)
+*.dpapi
+*.key
+*.pfx
+*.p12
+# Local SignPath application draft, separate from the public signing policy.
+/docs/signpath-application.md
 .env
 .env.local
 .env.*.local

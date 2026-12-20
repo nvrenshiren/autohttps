@@ -1,6 +1,8 @@
 <div align="center">
 
-# autohttps
+<img src="assets/icon.svg" width="88" height="88" alt="" />
+
+# 证书匣
 
 **Cross-platform HTTPS certificate lifecycle manager · desktop + server**
 
@@ -12,9 +14,15 @@
 
 [中文](README.md) · **English** · [Desktop layout and build commands](docs/development/desktop.md)
 
-Make "keep a list of domains and their certificates" effortless — detect on startup, auto-renew before expiry, and surface failures clearly.
+Manage public and internal certificates together. Check them at startup, renew before expiry, and get clear alerts when a task fails.
 
 </div>
+
+## Windows downloads and verification
+
+Download the portable app from [GitHub Releases](https://github.com/nvrenshiren/autohttps/releases). Use the [pinned public key](tools/signing/autohttps.pub) to verify files and versions that include a detached `.sig`. Older previews may lack signatures.
+
+[Code signing policy](docs/code-signing.md) · [Privacy policy](docs/privacy.md). SignPath Foundation has not approved this project for Windows publisher signing. Current previews do not include Authenticode signatures.
 
 ---
 
@@ -34,6 +42,8 @@ Make "keep a list of domains and their certificates" effortless — detect on st
 ---
 
 ## 🚀 Quick start
+
+The app was previously called `autohttps`. You can keep your existing data directory, environment variables, and WebDAV backup path when upgrading.
 
 Prerequisites: Rust 1.88+, Node.js 20.19+ or 22.12+.
 
@@ -88,7 +98,7 @@ PEBBLE_VA_ALWAYS_VALID=1 go run ./cmd/pebble -config test/config/pebble-config.j
 $env:PEBBLE_VA_ALWAYS_VALID = "1"
 go run ./cmd/pebble -config test/config/pebble-config.json
 
-# Trust Pebble's CA root on the autohttps side
+# Configure the server to trust Pebble's CA root
 # Linux / macOS
 AUTOHTTPS_ACME_CA_CERT=/path/to/pebble/test/certs/pebble.minica.pem cargo run -p server
 
