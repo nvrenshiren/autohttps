@@ -2,9 +2,9 @@
 
 <img src="assets/icon.svg" width="88" height="88" alt="" />
 
-# 证书匣
+# 证书匣 (autohttps)
 
-**Cross-platform HTTPS certificate lifecycle manager · desktop + server**
+**See which HTTPS certificates expire next and which renewals need your help.**
 
 ![Rust](https://img.shields.io/badge/Rust-1.88%2B%20MSRV-CE412B?logo=rust&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
@@ -14,13 +14,17 @@
 
 [中文](README.md) · **English** · [Desktop layout and build commands](docs/development/desktop.md)
 
-Manage public and internal certificates together. Check them at startup, renew before expiry, and get clear alerts when a task fails.
+Manage public and internal certificates on your desktop, or run autohttps on a server and track issuance and renewal across domains in a browser.
 
 </div>
 
-## Windows downloads and verification
+## Choose a validation method
 
-Download the portable app from [GitHub Releases](https://github.com/nvrenshiren/autohttps/releases). Use the [pinned public key](tools/signing/autohttps.pub) to verify files and versions that include a detached `.sig`. Older previews may lack signatures.
+The server can automate HTTP-01 validation with Webroot. Manual file uploads and DNS TXT records need your input on renewal. Export the issued certificate and deploy it to the service that uses it.
+
+## Windows preview downloads and verification
+
+Choose a Windows x64 portable build marked Pre-release on [GitHub Releases](https://github.com/nvrenshiren/autohttps/releases). Use the [pinned public key](tools/signing/autohttps.pub) to verify files and versions that include a detached `.sig`. Older previews may lack signatures.
 
 [Code signing policy](docs/code-signing.md) · [Privacy policy](docs/privacy.md). SignPath Foundation has not approved this project for Windows publisher signing. Current previews do not include Authenticode signatures.
 

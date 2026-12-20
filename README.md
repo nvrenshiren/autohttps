@@ -2,9 +2,9 @@
 
 <img src="assets/icon.svg" width="88" height="88" alt="" />
 
-# 证书匣
+# 证书匣 (autohttps)
 
-**跨平台 HTTPS 证书全生命周期管理工具 · 桌面 + 服务器双形态**
+**一处查看证书到期日、续签结果和待验证的域名**
 
 ![Rust](https://img.shields.io/badge/Rust-1.88%2B%20MSRV-CE412B?logo=rust&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
@@ -14,13 +14,17 @@
 
 **中文** · [English](README.en.md) · [桌面目录、开发命令与编译配置](docs/development/desktop.md)
 
-集中管理公网和内网证书，启动时检测，到期前续签，失败时提醒。
+在桌面上管理公网和内网证书，或在服务器上运行证书匣，通过浏览器跟踪多个域名的签发与续签。
 
 </div>
 
-## Windows 下载与验签
+## 选择验证方式
 
-在 [GitHub Releases](https://github.com/nvrenshiren/autohttps/releases) 下载便携版。配有 `.sig` 的版本可用[固定公钥](tools/signing/autohttps.pub)核对文件和版本。历史预览版可能没有签名文件。
+服务器版可通过 Webroot 自动完成 HTTP-01 验证。使用文件上传或 DNS TXT 记录时，续签任务会等待你完成验证。签发后导出证书，再将它部署到实际使用的服务。
+
+## Windows 预发行版与验签
+
+在 [GitHub Releases](https://github.com/nvrenshiren/autohttps/releases) 选择标为 Pre-release 的 Windows x64 便携版。配有 `.sig` 的版本可用[固定公钥](tools/signing/autohttps.pub)核对文件和版本。历史预览版可能没有签名文件。
 
 [Code signing policy / 代码签名策略](docs/code-signing.md) · [隐私说明](docs/privacy.md)。SignPath Foundation 接入尚未获批，当前预览版不提供 Windows 发布者签名。
 
